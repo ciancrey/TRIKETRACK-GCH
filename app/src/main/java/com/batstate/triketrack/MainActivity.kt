@@ -1,0 +1,230 @@
+package com.batstate.triketrack
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.batstate.triketrack.ui.auth.ChooseRoleScreen
+import com.batstate.triketrack.ui.auth.LoginScreen
+import com.batstate.triketrack.ui.auth.SignUpScreen
+import com.batstate.triketrack.ui.auth.SplashScreen
+import com.batstate.triketrack.ui.auth.WelcomeScreen
+import com.batstate.triketrack.ui.components.NavTab
+import com.batstate.triketrack.ui.nav.Routes
+import com.batstate.triketrack.ui.passenger.FindingRiderScreen
+import com.batstate.triketrack.ui.passenger.PassengerHistoryScreen
+import com.batstate.triketrack.ui.passenger.PassengerHomeScreen
+import com.batstate.triketrack.ui.passenger.PassengerProfileScreen
+import com.batstate.triketrack.ui.passenger.RequestRideScreen
+import com.batstate.triketrack.ui.passenger.RiderOnTheWayScreen
+import com.batstate.triketrack.ui.rider.EarningsScreen
+import com.batstate.triketrack.ui.rider.PickingUpScreen
+import com.batstate.triketrack.ui.rider.RiderHistoryScreen
+import com.batstate.triketrack.ui.rider.RiderHomeScreen
+import com.batstate.triketrack.ui.rider.RiderProfileScreen
+import com.batstate.triketrack.ui.theme.TrikeTrackTheme
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        setContent {
+            TrikeTrackTheme {
+                val nav = rememberNavController()
+
+                // Nav island ng Passenger
+                val goTab: (NavTab) -> Unit = { tab ->
+                    when (tab) {
+                        NavTab.Home -> nav.popBackStack(Routes.PASSENGER, false)
+                        NavTab.History -> nav.navigate("history") {
+                            popUpTo(Routes.PASSENGER)
+                            launchSingleTop = true
+                        }
+                        NavTab.Profile -> nav.navigate("profile") {
+                            popUpTo(Routes.PASSENGER)
+                            launchSingleTop = true
+                        }
+                    }
+                }
+
+                // Nav island ng Rider
+                val goRiderTab: (NavTab) -> Unit = { tab ->
+                    when (tab) {
+                        NavTab.Home -> nav.popBackStack(Routes.RIDER, false)
+                        NavTab.History -> nav.navigate("rider_history") {
+                            popUpTo(Routes.RIDER)
+                            launchSingleTop = true
+                        }
+                        NavTab.Profile -> nav.navigate("rider_profile") {
+                            popUpTo(Routes.RIDER)
+                            launchSingleTop = true
+                        }
+                    }
+                }
+
+                NavHost(nav, startDestination = Routes.SPLASH) {
+                    composable(Routes.SPLASH) {
+                        SplashScreen(onFinished = {
+                            nav.navigate(Routes.WELCOME) {
+                                popUpTo(Routes.SPLASH) { inclusive = true }
+                            }
+                        })
+                    }
+                    composable(Routes.WELCOME) {
+                        WelcomeScreen(
+                            onGetStarted = { nav.navigate(Routes.ROLE) },
+                            onHaveAccount = { nav.navigate(Routes.ROLE) }
+                        )
+                    }
+                    composable(Routes.ROLE) {
+                        ChooseRoleScreen(onContinue = { role ->
+                            nav.navigate("${Routes.LOGIN}/$role")
+                        })
+                    }
+                    composable(
+                        route = "${Routes.LOGIN}/{role}",
+                        arguments = listOf(navArgument("role") { type = NavType.StringType })
+                    ) { entry ->
+                        val role = entry.arguments?.getString("role") ?: "passenger"
+                        LoginScreen(
+                            role = role,
+                            onBack = { nav.popBackStack() },
+                            onLogin = {
+                                val target = if (role == "rider") Routes.RIDER else Routes.PASSENGER
+                                nav.navigate(target) {
+                                    popUpTo(Routes.WELCOME) { inclusive = true }
+                                }
+                            },
+                            onSignUp = { nav.navigate("signup/$role") }
+                        )
+                    }
+                    composable(
+                        route = "signup/{role}",
+                        arguments = listOf(navArgument("role") { type = NavType.StringType })
+                    ) { entry ->
+                        val role = entry.arguments?.getString("role") ?: "passenger"
+                        SignUpScreen(
+                            role = role,
+                            onBack = { nav.popBackStack() },
+                            onCreate = {
+                                val target = if (role == "rider") Routes.RIDER else Routes.PASSENGER
+                                nav.navigate(target) {
+                                    popUpTo(Routes.WELCOME) { inclusive = true }
+                                }
+                            },
+                            onLogin = { nav.popBackStack() }
+                        )
+                    }
+
+                    // ───── Passenger ─────
+                    composable(Routes.PASSENGER) {
+                        PassengerHomeScreen(
+                            onRequestRide = { nav.navigate("request") },
+                            onNavigate = goTab
+                        )
+                    }
+                    composable("history") {
+                        PassengerHistoryScreen(onNavigate = goTab)
+                    }
+                    composable("profile") {
+                        PassengerProfileScreen(
+                            onNavigate = goTab,
+                            onLogout = {
+                                nav.navigate(Routes.WELCOME) {
+                                    popUpTo(0) { inclusive = true }
+                                }
+                            }
+                        )
+                    }
+                    composable("request") {
+                        RequestRideScreen(
+                            onBack = { nav.popBackStack() },
+                            onRequest = { pax, heavy, total ->
+                                nav.navigate("finding/$pax/$heavy/$total")
+                            }
+                        )
+                    }
+                    composable(
+                        route = "finding/{pax}/{heavy}/{total}",
+                        arguments = listOf(
+                            navArgument("pax") { type = NavType.IntType },
+                            navArgument("heavy") { type = NavType.BoolType },
+                            navArgument("total") { type = NavType.IntType }
+                        )
+                    ) { entry ->
+                        val pax = entry.arguments?.getInt("pax") ?: 1
+                        val heavy = entry.arguments?.getBoolean("heavy") ?: false
+                        val total = entry.arguments?.getInt("total") ?: 15
+                        FindingRiderScreen(
+                            passengers = pax,
+                            heavyLoad = heavy,
+                            total = total,
+                            onCancel = { nav.popBackStack(Routes.PASSENGER, false) },
+                            onFound = {
+                                nav.navigate("ontheway/$pax/$heavy/$total") {
+                                    popUpTo("request") { inclusive = true }
+                                }
+                            }
+                        )
+                    }
+                    composable(
+                        route = "ontheway/{pax}/{heavy}/{total}",
+                        arguments = listOf(
+                            navArgument("pax") { type = NavType.IntType },
+                            navArgument("heavy") { type = NavType.BoolType },
+                            navArgument("total") { type = NavType.IntType }
+                        )
+                    ) { entry ->
+                        RiderOnTheWayScreen(
+                            passengers = entry.arguments?.getInt("pax") ?: 2,
+                            heavyLoad = entry.arguments?.getBoolean("heavy") ?: true,
+                            total = entry.arguments?.getInt("total") ?: 30,
+                            onNavigate = goTab
+                        )
+                    }
+
+                    // ───── Rider ─────
+                    composable(Routes.RIDER) {
+                        RiderHomeScreen(
+                            onNavigate = goRiderTab,
+                            onAccept = { nav.navigate("pickup") },
+                            onEarnings = { nav.navigate("earnings") }
+                        )
+                    }
+                    composable("pickup") {
+                        PickingUpScreen(
+                            onPickedUp = { nav.popBackStack(Routes.RIDER, false) },
+                            onCantFind = { nav.popBackStack(Routes.RIDER, false) }
+                        )
+                    }
+                    composable("earnings") {
+                        EarningsScreen(
+                            onBack = { nav.popBackStack() },
+                            onNavigate = goRiderTab
+                        )
+                    }
+                    composable("rider_history") {
+                        RiderHistoryScreen(onNavigate = goRiderTab)
+                    }
+                    composable("rider_profile") {
+                        RiderProfileScreen(
+                            onNavigate = goRiderTab,
+                            onEarnings = { nav.navigate("earnings") },
+                            onLogout = {
+                                nav.navigate(Routes.WELCOME) {
+                                    popUpTo(0) { inclusive = true }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
