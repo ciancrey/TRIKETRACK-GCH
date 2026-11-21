@@ -25,6 +25,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -36,6 +41,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.MyProfile
+import com.batstate.triketrack.data.UserRepo
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.GchMap
 import com.batstate.triketrack.ui.components.MarkerType
@@ -74,6 +81,12 @@ fun PassengerHomeScreen(
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
+    // Totoong pangalan ng naka-login na passenger
+    var me by remember { mutableStateOf<MyProfile?>(null) }
+    LaunchedEffect(Unit) {
+        me = try { UserRepo.me() } catch (e: Exception) { null }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -87,7 +100,10 @@ fun PassengerHomeScreen(
                 .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 150.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            HomeHeader()
+            HomeHeader(
+                name = me?.firstName ?: "",
+                initials = me?.initials ?: ""
+            )
             PickupCard(onRequestRide)
             LiveMapSection()
             NearestTricycles()
@@ -122,7 +138,7 @@ fun PassengerHomeScreen(
 // ───────────── Header ─────────────
 
 @Composable
-private fun HomeHeader() {
+private fun HomeHeader(name: String, initials: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -138,11 +154,11 @@ private fun HomeHeader() {
                     .background(Teal, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Text("AR", color = White, fontFamily = PaytoneOne, fontSize = 15.sp)
+                Text(initials, color = White, fontFamily = PaytoneOne, fontSize = 15.sp)
             }
             Column {
                 Text("Good morning,", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
-                Text("Andrea", color = Ink900, fontFamily = PaytoneOne, fontSize = 18.sp)
+                Text(name, color = Ink900, fontFamily = PaytoneOne, fontSize = 18.sp)
             }
         }
         Box(

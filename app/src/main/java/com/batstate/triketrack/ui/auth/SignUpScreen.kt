@@ -31,6 +31,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +53,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.AuthRepo
+import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
 import com.batstate.triketrack.ui.theme.GoldSoft
@@ -67,6 +70,7 @@ import com.batstate.triketrack.ui.theme.TealDeep
 import com.batstate.triketrack.ui.theme.TealSoft
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import kotlinx.coroutines.launch
 
 @Composable
 fun SignUpScreen(
@@ -89,6 +93,9 @@ fun SignUpScreen(
     var bodyNo by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var agree by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     // Dark status bar icons on this light screen
     val view = LocalView.current
@@ -310,6 +317,11 @@ fun SignUpScreen(
 
             Spacer(Modifier.height(24.dp))
 
+            if (error != null) {
+                Text(error!!, color = Danger, fontFamily = Nunito, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+            }
+
             // Primary button
             Box(
                 modifier = Modifier
@@ -317,11 +329,34 @@ fun SignUpScreen(
                     .height(56.dp)
                     .clip(RoundedCornerShape(28.dp))
                     .background(accent)
-                    .clickable { onCreate() },
+                    .clickable(enabled = !loading) {
+                        val missing = name.isBlank() || password.length < 6 ||
+                                (if (isRider) mobile.isBlank() || plate.isBlank() else email.isBlank())
+                        if (missing) {
+                            error = "Punan lahat ng field. Ang password ay at least 6 characters."
+                        } else {
+                            error = null
+                            loading = true
+                            scope.launch {
+                                try {
+                                    AuthRepo.signUp(
+                                        role = role, name = name,
+                                        identifier = if (isRider) mobile else email,
+                                        mobile = mobile, password = password, plate = plate
+                                    )
+                                    onCreate()
+                                } catch (e: Exception) {
+                                    error = e.message ?: "Sign up failed"
+                                }
+                                loading = false
+                            }
+                        }
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (isRider) "Create rider account" else "Create account",
+                    text = if (loading) "Please wait..."
+                    else if (isRider) "Create rider account" else "Create account",
                     color = if (isRider) Ink900 else White,
                     fontFamily = PaytoneOne,
                     fontSize = 16.sp

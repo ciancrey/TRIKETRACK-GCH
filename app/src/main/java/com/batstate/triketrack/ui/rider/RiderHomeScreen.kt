@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +47,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.MyProfile
+import com.batstate.triketrack.data.UserRepo
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.GchMap
 import com.batstate.triketrack.ui.components.MarkerType
@@ -96,7 +97,13 @@ fun RiderHomeScreen(
     var secondsLeft by remember { mutableStateOf(15) }
     val onDuty = state != RiderState.Off
 
-    // Simulation ng pagdating ng request (papalitan ng Firebase mamaya)
+    // Totoong pangalan ng naka-login na rider
+    var me by remember { mutableStateOf<MyProfile?>(null) }
+    LaunchedEffect(Unit) {
+        me = try { UserRepo.me() } catch (e: Exception) { null }
+    }
+
+    // Simulation ng pagdating ng request (papalitan ng totoong request sa susunod na stage)
     LaunchedEffect(state) {
         when (state) {
             RiderState.Waiting -> {
@@ -132,7 +139,11 @@ fun RiderHomeScreen(
                 .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 150.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            RiderHeader(onEarnings)
+            RiderHeader(
+                name = me?.firstName ?: "",
+                initials = me?.initials ?: "",
+                onEarnings = onEarnings
+            )
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DutyOption(
@@ -256,7 +267,7 @@ fun RiderHomeScreen(
 // ───────────── Header ─────────────
 
 @Composable
-private fun RiderHeader(onEarnings: () -> Unit) {
+private fun RiderHeader(name: String, initials: String, onEarnings: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -272,11 +283,11 @@ private fun RiderHeader(onEarnings: () -> Unit) {
                     .background(Ink800, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Text("BM", color = Gold, fontFamily = PaytoneOne, fontSize = 15.sp)
+                Text(initials, color = Gold, fontFamily = PaytoneOne, fontSize = 15.sp)
             }
             Column {
                 Text("Good morning,", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
-                Text("Ben", color = Ink900, fontFamily = PaytoneOne, fontSize = 18.sp)
+                Text(name, color = Ink900, fontFamily = PaytoneOne, fontSize = 18.sp)
             }
         }
         Row(

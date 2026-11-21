@@ -29,6 +29,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.AuthRepo
+import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
 import com.batstate.triketrack.ui.theme.GoldSoft
@@ -66,6 +69,7 @@ import com.batstate.triketrack.ui.theme.TealDeep
 import com.batstate.triketrack.ui.theme.TealSoft
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import kotlinx.coroutines.launch
 
 @Composable
 fun LoginScreen(
@@ -83,6 +87,9 @@ fun LoginScreen(
     var identifier by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var rememberMe by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     // Dark status bar icons on this light screen
     val view = LocalView.current
@@ -240,6 +247,11 @@ fun LoginScreen(
 
         Spacer(Modifier.height(24.dp))
 
+        if (error != null) {
+            Text(error!!, color = Danger, fontFamily = Nunito, fontSize = 13.sp)
+            Spacer(Modifier.height(10.dp))
+        }
+
         // Primary button
         Box(
             modifier = Modifier
@@ -247,11 +259,27 @@ fun LoginScreen(
                 .height(56.dp)
                 .clip(RoundedCornerShape(28.dp))
                 .background(accent)
-                .clickable { onLogin() },
+                .clickable(enabled = !loading) {
+                    if (identifier.isBlank() || password.isBlank()) {
+                        error = "Ilagay ang email/mobile number at password."
+                    } else {
+                        error = null
+                        loading = true
+                        scope.launch {
+                            try {
+                                AuthRepo.signIn(role, identifier, password)
+                                onLogin()
+                            } catch (e: Exception) {
+                                error = e.message ?: "Login failed"
+                            }
+                            loading = false
+                        }
+                    }
+                },
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "Log in",
+                text = if (loading) "Please wait..." else "Log in",
                 color = if (isRider) Ink900 else White,
                 fontFamily = PaytoneOne,
                 fontSize = 16.sp

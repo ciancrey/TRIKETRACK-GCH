@@ -24,9 +24,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +41,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.AuthRepo
+import com.batstate.triketrack.data.MyProfile
+import com.batstate.triketrack.data.UserRepo
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.NavIsland
 import com.batstate.triketrack.ui.components.NavTab
@@ -57,6 +62,16 @@ import com.batstate.triketrack.ui.theme.PaytoneOne
 import com.batstate.triketrack.ui.theme.Teal
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import kotlinx.coroutines.launch
+
+private fun monthLabel(since: String): String {
+    // since = "2026-11"
+    val parts = since.split("-")
+    if (parts.size < 2) return "-"
+    val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    val m = parts[1].toIntOrNull() ?: return "-"
+    return "${months.getOrElse(m - 1) { "" }} ${parts[0]}"
+}
 
 @Composable
 fun RiderProfileScreen(
@@ -76,6 +91,18 @@ fun RiderProfileScreen(
     var shareLocation by remember { mutableStateOf(true) }
     var beacon by remember { mutableStateOf(false) }
     var soundAlerts by remember { mutableStateOf(true) }
+
+    var me by remember { mutableStateOf<MyProfile?>(null) }
+    LaunchedEffect(Unit) {
+        me = try { UserRepo.me() } catch (e: Exception) { null }
+    }
+    val scope = rememberCoroutineScope()
+
+    val fullName = me?.fullName ?: ""
+    val phone = me?.phone ?: ""
+    val plate = me?.plate ?: ""
+    val bodyNo = me?.bodyNo?.ifBlank { "Pending" } ?: "-"
+    val verified = me?.verified ?: false
 
     Box(
         modifier = Modifier
@@ -128,12 +155,12 @@ fun RiderProfileScreen(
                             .background(GoldSoft, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("BM", color = GoldDeep, fontFamily = PaytoneOne, fontSize = 22.sp)
+                        Text(me?.initials ?: "", color = GoldDeep, fontFamily = PaytoneOne, fontSize = 22.sp)
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Ben Mercado", color = White, fontFamily = PaytoneOne, fontSize = 20.sp)
+                        Text(fullName, color = White, fontFamily = PaytoneOne, fontSize = 20.sp)
                         Text(
-                            "+63 917 482 1093",
+                            phone,
                             color = Gray300,
                             fontFamily = Nunito,
                             fontSize = 13.sp
@@ -149,7 +176,7 @@ fun RiderProfileScreen(
                         ) {
                             Icon(TrikeIcons.Trike, null, tint = GoldDeep, modifier = Modifier.size(14.dp))
                             Text(
-                                "Rider",
+                                if (verified) "Verified rider" else "Pending verification",
                                 color = GoldDeep,
                                 fontFamily = Nunito,
                                 fontWeight = FontWeight.Medium,
@@ -160,9 +187,9 @@ fun RiderProfileScreen(
                 }
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ProfileTile("312", "Trips", Gold, Modifier.weight(1f))
-                    ProfileTile("GCH-07", "Body no.", White, Modifier.weight(1f))
-                    ProfileTile("Nov 2026", "Rider since", White, Modifier.weight(1f))
+                    ProfileTile("0", "Trips", Gold, Modifier.weight(1f))
+                    ProfileTile(bodyNo, "Body no.", White, Modifier.weight(1f))
+                    ProfileTile(monthLabel(me?.since ?: ""), "Rider since", White, Modifier.weight(1f))
                 }
             }
 
@@ -205,9 +232,10 @@ fun RiderProfileScreen(
                         Icon(TrikeIcons.Trike, null, tint = GoldDeep, modifier = Modifier.size(28.dp))
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        PlateTag("4821 KX")
+                        PlateTag(plate.ifBlank { "-" })
                         Text(
-                            "Body no. GCH-07 · shown to passengers",
+                            if (verified) "Body no. $bodyNo · shown to passengers"
+                            else "Waiting for admin verification",
                             color = Gray500,
                             fontFamily = Nunito,
                             fontSize = 12.sp
@@ -220,10 +248,9 @@ fun RiderProfileScreen(
             RiderSectionLabel("ACCOUNT")
             RiderMenuCard {
                 RiderNavRow(TrikeIcons.User, "Personal info")
-                RiderNavRow(TrikeIcons.Smartphone, "Mobile number", value = "+63 917 482 1093")
+                RiderNavRow(TrikeIcons.Smartphone, "Mobile number", value = phone)
                 RiderNavRow(
                     TrikeIcons.Peso, "Earnings",
-                    value = "₱1,245 this week",
                     onClick = onEarnings
                 )
             }
@@ -252,7 +279,12 @@ fun RiderProfileScreen(
                     .height(56.dp)
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.5.dp, Gray300, RoundedCornerShape(28.dp))
-                    .clickable { onLogout() },
+                    .clickable {
+                        scope.launch {
+                            try { AuthRepo.signOut() } catch (e: Exception) { }
+                            onLogout()
+                        }
+                    },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
             ) {
