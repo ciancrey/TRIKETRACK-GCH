@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,7 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -40,6 +41,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.RideRepo
+import com.batstate.triketrack.data.RiderEarningsSummary
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.NavIsland
 import com.batstate.triketrack.ui.components.NavTab
@@ -57,95 +60,31 @@ import com.batstate.triketrack.ui.theme.PaytoneOne
 import com.batstate.triketrack.ui.theme.TealDeep
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private data class Bar(val label: String, val value: Int)
 private data class BreakdownItem(val title: String, val sub: String, val amount: Int)
-private data class EarningsData(
-    val dateLabel: String,
-    val total: Int,
-    val passengers: Int,
-    val bars: List<Bar>,
-    val highlight: Int,
-    val trips: String,
-    val online: String,
-    val avg: String,
-    val avgLabel: String,
-    val heavyTrips: Int,
-    val breakdownTitle: String,
-    val items: List<BreakdownItem>
-)
+
+private val tabLabels = listOf("TODAY", "WEEKLY", "MONTHLY")
+private val tabPeriods = listOf("today", "weekly", "monthly")
+private val earningsZone: ZoneId = ZoneId.of("Asia/Manila")
+private val earningsTimeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+private val earningsShortDateFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d", Locale.US)
+private val earningsFullDateFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+private val earningsMonthFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US)
+private val earningsDayRowFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
 
 private fun peso(n: Int) = "₱" + "%,d".format(n)
-
-// Sample data muna. Firebase ang magiging source nito mamaya.
-private val todayData = EarningsData(
-    dateLabel = "Today · Nov 14, 2026",
-    total = 180, passengers = 12,
-    bars = listOf(
-        Bar("6A", 75), Bar("8A", 15), Bar("10A", 30),
-        Bar("12P", 15), Bar("2P", 15), Bar("4P", 30)
-    ),
-    highlight = 0,
-    trips = "8", online = "3h 20m", avg = "₱23", avgLabel = "Per trip",
-    heavyTrips = 2,
-    breakdownTitle = "Trip breakdown",
-    items = listOf(
-        BreakdownItem("6:40 AM", "2 passengers", 30),
-        BreakdownItem("7:15 AM", "1 passenger", 15),
-        BreakdownItem("7:42 AM", "2 passengers", 30),
-        BreakdownItem("9:10 AM", "1 passenger", 15),
-        BreakdownItem("11:25 AM", "2 passengers", 30),
-        BreakdownItem("12:50 PM", "1 passenger", 15),
-        BreakdownItem("2:05 PM", "1 passenger", 15),
-        BreakdownItem("4:30 PM", "2 passengers", 30)
-    )
-)
-
-private val weeklyData = EarningsData(
-    dateLabel = "Nov 2 – Nov 8, 2026",
-    total = 1245, passengers = 83,
-    bars = listOf(
-        Bar("M", 210), Bar("T", 165), Bar("W", 240), Bar("T", 135),
-        Bar("F", 270), Bar("S", 150), Bar("S", 75)
-    ),
-    highlight = 4,
-    trips = "52", online = "31h 20m", avg = "₱178", avgLabel = "Daily avg",
-    heavyTrips = 9,
-    breakdownTitle = "Daily breakdown",
-    items = listOf(
-        BreakdownItem("Sun, Nov 8", "5 passengers", 75),
-        BreakdownItem("Sat, Nov 7", "10 passengers", 150),
-        BreakdownItem("Fri, Nov 6", "18 passengers", 270),
-        BreakdownItem("Thu, Nov 5", "9 passengers", 135),
-        BreakdownItem("Wed, Nov 4", "16 passengers", 240),
-        BreakdownItem("Tue, Nov 3", "11 passengers", 165),
-        BreakdownItem("Mon, Nov 2", "14 passengers", 210)
-    )
-)
-
-private val monthlyData = EarningsData(
-    dateLabel = "November 2026",
-    total = 2205, passengers = 147,
-    bars = listOf(Bar("W1", 1245), Bar("W2", 960), Bar("W3", 0), Bar("W4", 0)),
-    highlight = 0,
-    trips = "92", online = "55h 30m", avg = "₱158", avgLabel = "Daily avg",
-    heavyTrips = 16,
-    breakdownTitle = "Weekly breakdown",
-    items = listOf(
-        BreakdownItem("Nov 9 – Nov 14", "64 passengers", 960),
-        BreakdownItem("Nov 2 – Nov 8", "83 passengers", 1245)
-    )
-)
-
-private val earningsSets = listOf(todayData, weeklyData, monthlyData)
-private val tabLabels = listOf("TODAY", "WEEKLY", "MONTHLY")
 
 @Composable
 fun EarningsScreen(
     onBack: () -> Unit = {},
     onNavigate: (NavTab) -> Unit = {}
 ) {
-    // Dark status bar icons sa light screen na ito
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = (view.context as Activity).window
@@ -154,8 +93,30 @@ fun EarningsScreen(
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
-    var tab by remember { mutableStateOf(1) }
-    val data = earningsSets[tab]
+    var tab by remember { mutableStateOf(0) }
+    var refDate by remember { mutableStateOf(LocalDate.now(earningsZone)) }
+    var loading by remember { mutableStateOf(true) }
+    var summary by remember { mutableStateOf(RiderEarningsSummary()) }
+
+    val period = tabPeriods[tab]
+
+    LaunchedEffect(tab, refDate) {
+        loading = true
+        summary = runCatching {
+            RideRepo.getRiderEarningsSummary(period = period, referenceDate = refDate.toString())
+        }.getOrElse { RiderEarningsSummary(period = period) }
+        loading = false
+    }
+
+    val dateLabel = formatPeriodRange(period, summary.startDate, summary.endDate, refDate)
+    val bars = buildBars(period, summary)
+    val highlightIndex = bars.indices.maxByOrNull { bars[it].value } ?: 0
+    val breakdownTitle = when (period) {
+        "today" -> "Trip breakdown"
+        "weekly" -> "Daily breakdown"
+        else -> "Daily breakdown"
+    }
+    val items = buildBreakdownItems(period, summary)
 
     Box(
         modifier = Modifier
@@ -191,8 +152,9 @@ fun EarningsScreen(
                 )
                 CircleButton(
                     icon = TrikeIcons.Calendar,
-                    description = "Pick a date",
-                    modifier = Modifier.align(Alignment.CenterEnd)
+                    description = "Jump to today",
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    onClick = { refDate = LocalDate.now(earningsZone) }
                 )
             }
 
@@ -203,7 +165,10 @@ fun EarningsScreen(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { tab = index },
+                            .clickable {
+                                tab = index
+                                refDate = LocalDate.now(earningsZone)
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
@@ -230,9 +195,23 @@ fun EarningsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                SmallCircle(TrikeIcons.ChevronLeft, "Previous")
-                Text(data.dateLabel, color = Gray600, fontFamily = Nunito, fontSize = 15.sp)
-                SmallCircle(TrikeIcons.ChevronRight, "Next")
+                SmallCircle(TrikeIcons.ChevronLeft, "Previous") {
+                    refDate = when (period) {
+                        "today" -> refDate.minusDays(1)
+                        "weekly" -> refDate.minusWeeks(1)
+                        else -> refDate.minusMonths(1)
+                    }
+                }
+                Text(dateLabel, color = Gray600, fontFamily = Nunito, fontSize = 15.sp)
+                SmallCircle(TrikeIcons.ChevronRight, "Next") {
+                    val today = LocalDate.now(earningsZone)
+                    val candidate = when (period) {
+                        "today" -> refDate.plusDays(1)
+                        "weekly" -> refDate.plusWeeks(1)
+                        else -> refDate.plusMonths(1)
+                    }
+                    if (!candidate.isAfter(today)) refDate = candidate
+                }
             }
 
             // Big amount
@@ -244,14 +223,14 @@ fun EarningsScreen(
                 Text(
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(color = Gold)) { append("₱") }
-                        withStyle(SpanStyle(color = Ink900)) { append("%,d".format(data.total)) }
+                        withStyle(SpanStyle(color = Ink900)) { append("%,d".format(summary.net)) }
                     },
                     fontFamily = PaytoneOne,
                     fontSize = 52.sp,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    "Total earnings · ${data.passengers} passengers",
+                    if (loading) "Loading earnings…" else "Net earnings · ${summary.passengers} passengers",
                     color = Gray500,
                     fontFamily = Nunito,
                     fontSize = 14.sp
@@ -267,14 +246,14 @@ fun EarningsScreen(
                     .border(1.dp, Gray200, chartShape)
                     .padding(horizontal = 20.dp, vertical = 20.dp)
             ) {
-                BarChart(data.bars, data.highlight)
+                BarChart(bars, highlightIndex)
             }
 
             // Stats
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatBox(data.trips, "Trips", Modifier.weight(1f))
-                StatBox(data.online, "Online", Modifier.weight(1f))
-                StatBox(data.avg, data.avgLabel, Modifier.weight(1f))
+                StatBox("${summary.trips}", "Trips", Modifier.weight(1f))
+                StatBox(formatEarningsOnline(summary.onlineSeconds), "Online", Modifier.weight(1f))
+                StatBox(peso(summary.avgPerTrip), "Per trip", Modifier.weight(1f))
             }
 
             // Fare breakdown
@@ -285,9 +264,9 @@ fun EarningsScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                FareLine("Fares (₱15 × ${data.passengers} passengers)", peso(data.total))
-                FareLine("Heavy-load trips", "${data.heavyTrips}")
-                FareLine("Platform fee", "₱0")
+                FareLine("Base fares (${summary.passengers} passengers)", peso(summary.fares))
+                FareLine("Heavy-load surcharge (${summary.heavyTrips} trips)", peso(summary.surcharges))
+                FareLine("Platform fee", "-${peso(summary.platformFees)}")
                 Box(
                     Modifier
                         .fillMaxWidth()
@@ -299,55 +278,64 @@ fun EarningsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Total earnings", color = GoldDeep, fontFamily = PaytoneOne, fontSize = 16.sp)
-                    Text(peso(data.total), color = GoldDeep, fontFamily = PaytoneOne, fontSize = 18.sp)
+                    Text("Net earnings", color = GoldDeep, fontFamily = PaytoneOne, fontSize = 16.sp)
+                    Text(peso(summary.net), color = GoldDeep, fontFamily = PaytoneOne, fontSize = 18.sp)
                 }
             }
 
             // Breakdown list
-            Text(data.breakdownTitle, color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
-            val listShape = RoundedCornerShape(24.dp)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(White, listShape)
-                    .border(1.dp, Gray200, listShape)
-            ) {
-                data.items.forEachIndexed { index, item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Box(
+            Text(breakdownTitle, color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+            if (items.isEmpty()) {
+                Text(
+                    "No completed trips in this period.",
+                    color = Gray500,
+                    fontFamily = Nunito,
+                    fontSize = 14.sp
+                )
+            } else {
+                val listShape = RoundedCornerShape(24.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(White, listShape)
+                        .border(1.dp, Gray200, listShape)
+                ) {
+                    items.forEachIndexed { index, item ->
+                        Row(
                             modifier = Modifier
-                                .size(40.dp)
-                                .background(GoldSoft, RoundedCornerShape(12.dp)),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            Icon(
-                                imageVector = if (tab == 0) TrikeIcons.Clock else TrikeIcons.Calendar,
-                                contentDescription = null,
-                                tint = GoldDeep,
-                                modifier = Modifier.size(20.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .background(GoldSoft, RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (tab == 0) TrikeIcons.Clock else TrikeIcons.Calendar,
+                                    contentDescription = null,
+                                    tint = GoldDeep,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(item.title, color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
+                                Text(item.sub, color = Gray500, fontFamily = Nunito, fontSize = 13.sp)
+                            }
+                            Text(peso(item.amount), color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+                        }
+                        if (index < items.lastIndex) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp)
+                                    .height(1.dp)
+                                    .background(Gray200)
                             )
                         }
-                        Column(Modifier.weight(1f)) {
-                            Text(item.title, color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
-                            Text(item.sub, color = Gray500, fontFamily = Nunito, fontSize = 13.sp)
-                        }
-                        Text(peso(item.amount), color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
-                    }
-                    if (index < data.items.lastIndex) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp)
-                                .height(1.dp)
-                                .background(Gray200)
-                        )
                     }
                 }
             }
@@ -368,9 +356,90 @@ fun EarningsScreen(
     }
 }
 
+private fun formatPeriodRange(period: String, startStr: String, endStr: String, fallback: LocalDate): String {
+    val start = runCatching { LocalDate.parse(startStr) }.getOrElse { fallback }
+    val end = runCatching { LocalDate.parse(endStr) }.getOrElse { fallback }
+    return when (period) {
+        "today" -> {
+            val prefix = if (start == LocalDate.now(earningsZone)) "Today · " else ""
+            prefix + start.format(earningsFullDateFmt)
+        }
+        "weekly" -> "${start.format(earningsShortDateFmt)} – ${end.format(earningsFullDateFmt)}"
+        else -> start.format(earningsMonthFmt)
+    }
+}
+
+private fun formatEarningsOnline(seconds: Int): String {
+    val hours = seconds / 3600
+    val mins = (seconds % 3600) / 60
+    return if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
+}
+
+private fun buildBars(period: String, summary: RiderEarningsSummary): List<Bar> {
+    return when (period) {
+        "today" -> {
+            val buckets = linkedMapOf("6A" to 0, "9A" to 0, "12P" to 0, "3P" to 0, "6P" to 0, "9P" to 0)
+            summary.items.forEach { item ->
+                val hour = runCatching {
+                    OffsetDateTime.parse(item.completedAt).atZoneSameInstant(earningsZone).hour
+                }.getOrDefault(12)
+                val key = when {
+                    hour < 9 -> "6A"
+                    hour < 12 -> "9A"
+                    hour < 15 -> "12P"
+                    hour < 18 -> "3P"
+                    hour < 21 -> "6P"
+                    else -> "9P"
+                }
+                buckets[key] = (buckets[key] ?: 0) + (item.net ?: item.total ?: 0)
+            }
+            buckets.map { Bar(it.key, it.value) }
+        }
+        "weekly" -> {
+            val start = runCatching { LocalDate.parse(summary.startDate) }
+                .getOrElse { LocalDate.now(earningsZone) }
+            val byDay = summary.items.associateBy { it.day }
+            val labels = listOf("M", "T", "W", "T", "F", "S", "S")
+            (0..6).map { offset ->
+                val dayKey = start.plusDays(offset.toLong()).toString()
+                val amount = byDay[dayKey]?.net ?: byDay[dayKey]?.gross ?: 0
+                Bar(labels[offset], amount)
+            }
+        }
+        else -> {
+            val weeks = IntArray(4)
+            summary.items.forEach { item ->
+                val dayOfMonth = runCatching { LocalDate.parse(item.day).dayOfMonth }.getOrDefault(1)
+                val wIdx = ((dayOfMonth - 1) / 7).coerceIn(0, 3)
+                weeks[wIdx] += (item.net ?: item.gross ?: 0)
+            }
+            listOf(Bar("W1", weeks[0]), Bar("W2", weeks[1]), Bar("W3", weeks[2]), Bar("W4", weeks[3]))
+        }
+    }
+}
+
+private fun buildBreakdownItems(period: String, summary: RiderEarningsSummary): List<BreakdownItem> {
+    return summary.items.map { item ->
+        if (period == "today") {
+            val time = runCatching {
+                OffsetDateTime.parse(item.completedAt).atZoneSameInstant(earningsZone).format(earningsTimeFmt)
+            }.getOrDefault("Trip")
+            val paxText = if (item.passengers == 1) "1 passenger" else "${item.passengers} passengers"
+            val sub = if (item.heavyLoad == true) "$paxText · Heavy load" else paxText
+            BreakdownItem(time, sub, item.net ?: item.total ?: 0)
+        } else {
+            val dayLabel = runCatching {
+                LocalDate.parse(item.day).format(earningsDayRowFmt)
+            }.getOrDefault(item.day.orEmpty())
+            val tripsText = "${item.trips ?: 0} trips · ${item.passengers} passengers"
+            BreakdownItem(dayLabel, tripsText, item.net ?: item.gross ?: 0)
+        }
+    }
+}
+
 @Composable
 private fun BarChart(bars: List<Bar>, highlight: Int) {
-    val max = bars.maxOf { it.value }.coerceAtLeast(1)
+    val max = bars.maxOfOrNull { it.value }?.coerceAtLeast(1) ?: 1
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -379,7 +448,7 @@ private fun BarChart(bars: List<Bar>, highlight: Int) {
         verticalAlignment = Alignment.Bottom
     ) {
         bars.forEachIndexed { index, bar ->
-            val isTop = index == highlight
+            val isTop = index == highlight && bar.value > 0
             Column(
                 modifier = Modifier.weight(1f),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -400,7 +469,7 @@ private fun BarChart(bars: List<Bar>, highlight: Int) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height((140f * bar.value / max).dp)
+                        .height((140f * bar.value / max).coerceAtLeast(4f).dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (isTop) Gold else TealDeep)
                 )
@@ -413,7 +482,7 @@ private fun BarChart(bars: List<Bar>, highlight: Int) {
 
 @Composable
 private fun CircleButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     description: String,
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {}
@@ -431,14 +500,15 @@ private fun CircleButton(
 
 @Composable
 private fun SmallCircle(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    description: String
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
             .size(36.dp)
             .background(Gray100, CircleShape)
-            .clickable { },
+            .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, description, tint = Ink900, modifier = Modifier.size(18.dp))

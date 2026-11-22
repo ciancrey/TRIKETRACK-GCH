@@ -51,7 +51,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.RideRepo
+import com.batstate.triketrack.data.RideRow
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
@@ -80,7 +82,6 @@ fun FindingRiderScreen(
     onFound: (rideId: String) -> Unit = {},
     onFailed: (reason: String) -> Unit = {}
 ) {
-    // Dark status bar icons sa light screen na ito
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = (view.context as Activity).window
@@ -91,6 +92,8 @@ fun FindingRiderScreen(
 
     var seconds by remember { mutableStateOf(0) }
     var statusNote by remember { mutableStateOf<String?>(null) }
+    var currentRide by remember { mutableStateOf<RideRow?>(null) }
+    var cancelling by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // Timer UI
@@ -101,32 +104,51 @@ fun FindingRiderScreen(
         }
     }
 
-    // Poll ride until accepted / terminal
+    // Trigger backend rebroadcast (at 15s) and no_rider expiry (at 30s) if no cron runs expire_requests()
     LaunchedEffect(rideId) {
-        try {
-            while (true) {
-                val ride = RideRepo.getRide(rideId)
-                when (ride.status) {
-                    "requested" -> { /* keep waiting */ }
-                    "accepted", "arrived", "picked_up" -> {
-                        onFound(rideId)
-                        return@LaunchedEffect
+        delay(16_000)
+        runCatching { RideRepo.expireRequests() }
+        delay(16_000)
+        runCatching { RideRepo.expireRequests() }
+    }
+
+    // Supabase Realtime subscription with automatic reconnect
+    LaunchedEffect(rideId) {
+        while (true) {
+            try {
+                statusNote = null
+                RideRepo.observeRide(rideId).collect { ride ->
+                    currentRide = ride
+                    when (ride.status) {
+                        "requested" -> {
+                            statusNote = if (ride.rebroadcastCount > 0) {
+                                "Still searching nearby riders…"
+                            } else null
+                        }
+                        "accepted", "arrived", "picked_up" -> {
+                            onFound(rideId)
+                            return@collect
+                        }
+                        "cancelled", "no_rider", "no_show", "completed" -> {
+                            onFailed(ride.status)
+                            return@collect
+                        }
                     }
-                    "cancelled", "no_rider", "no_show", "completed" -> {
-                        onFailed(ride.status)
-                        return@LaunchedEffect
-                    }
-                    else -> statusNote = "Status: ${ride.status}"
                 }
-                delay(2_000)
+                val latest = currentRide
+                if (latest != null && latest.status != "requested") {
+                    return@LaunchedEffect
+                }
+            } catch (e: Exception) {
+                statusNote = "Reconnecting… (${e.message?.take(40) ?: "network"})"
+                delay(2_500)
             }
-        } catch (e: Exception) {
-            statusNote = e.message?.take(80)
-            delay(3_000)
         }
     }
 
     val timer = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+    val displayTotal = currentRide?.total ?: total
+    val pickupLabel = CampusPins.labelFor(currentRide?.pickupLat, currentRide?.pickupLng)
 
     val paxText = if (passengers == 1) "1 passenger" else "$passengers passengers"
     val summary = if (heavyLoad) "$paxText · Heavy load" else paxText
@@ -155,7 +177,8 @@ fun FindingRiderScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Your request was sent to riders on duty nearby. The first rider to accept will pick you up.",
+                text = statusNote
+                    ?: "Your request was sent to riders on duty nearby. The first rider to accept will pick you up.",
                 color = Gray600,
                 fontFamily = Nunito,
                 fontSize = 14.sp,
@@ -203,14 +226,14 @@ fun FindingRiderScreen(
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Narra St., near Dorm 3",
+                        pickupLabel,
                         color = Ink900,
                         fontFamily = PaytoneOne,
                         fontSize = 15.sp
                     )
                     Text(summary, color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
                 }
-                Text("₱$total", color = GoldDeep, fontFamily = PaytoneOne, fontSize = 18.sp)
+                Text("₱$displayTotal", color = GoldDeep, fontFamily = PaytoneOne, fontSize = 18.sp)
             }
 
             Box(
@@ -219,20 +242,17 @@ fun FindingRiderScreen(
                     .height(56.dp)
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.5.dp, Gray300, RoundedCornerShape(28.dp))
-                    .clickable {
+                    .clickable(enabled = !cancelling) {
                         scope.launch {
-                            try {
-                                RideRepo.cancelRide(rideId)
-                            } catch (_: Exception) {
-                                // still leave the screen
-                            }
+                            cancelling = true
+                            runCatching { RideRepo.cancelRide(rideId) }
                             onCancel()
                         }
                     },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    "Cancel request",
+                    if (cancelling) "Cancelling…" else "Cancel request",
                     color = Danger,
                     fontFamily = PaytoneOne,
                     fontSize = 16.sp
@@ -260,7 +280,6 @@ private fun Radar(side: androidx.compose.ui.unit.Dp, k: Float, timer: String) {
             val c = center
             val u = size.width / 400f
 
-            // Glow
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -275,21 +294,17 @@ private fun Radar(side: androidx.compose.ui.unit.Dp, k: Float, timer: String) {
                 center = c
             )
 
-            // Dashed rings
             val dash = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 7.dp.toPx()))
             drawCircle(Gold.copy(alpha = 0.45f), 124f * u, c, style = Stroke(1.dp.toPx(), pathEffect = dash))
             drawCircle(Gold.copy(alpha = 0.30f), 180f * u, c, style = Stroke(1.dp.toPx(), pathEffect = dash))
 
-            // Pulse
             val r = (98f + (180f - 98f) * pulse) * u
             drawCircle(Gold.copy(alpha = 0.35f * (1f - pulse)), r, c, style = Stroke(2.dp.toPx()))
 
-            // White disc with soft halo
             drawCircle(Gold.copy(alpha = 0.15f), 108f * u, c)
             drawCircle(Color.White, 98f * u, c)
         }
 
-        // Gold timer circle
         Box(
             modifier = Modifier
                 .size((148f * k).dp)
@@ -304,41 +319,5 @@ private fun Radar(side: androidx.compose.ui.unit.Dp, k: Float, timer: String) {
                 Text("searching", color = Ink800, fontFamily = Nunito, fontSize = 13.sp)
             }
         }
-
-        // Riders around the radar
-        RiderBubble("BM", "Kuya Ben", -152f, -95f, k)
-        RiderBubble("JM", "Mang Jun", 141f, -110f, k)
-        RiderBubble("EA", "Efren", -159f, 86f, k)
-        RiderBubble("RC", "Rolly", 159f, 86f, k)
-    }
-}
-
-@Composable
-private fun RiderBubble(initials: String, name: String, dx: Float, dy: Float, k: Float) {
-    Box(
-        modifier = Modifier
-            .offset((dx * k).dp, (dy * k).dp)
-            .size(46.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(46.dp)
-                .shadow(6.dp, CircleShape)
-                .background(Ink800, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(initials, color = Gold, fontFamily = PaytoneOne, fontSize = 15.sp)
-        }
-        Text(
-            text = name,
-            color = Gray600,
-            fontFamily = Nunito,
-            fontSize = 12.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .requiredWidth(90.dp)
-                .offset(y = 38.dp)
-        )
     }
 }

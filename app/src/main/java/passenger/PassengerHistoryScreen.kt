@@ -24,18 +24,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.ParticipantProfile
+import com.batstate.triketrack.data.RideRepo
+import com.batstate.triketrack.data.RideRow
+import com.batstate.triketrack.data.RiderInfo
+import com.batstate.triketrack.data.supabase
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.NavIsland
 import com.batstate.triketrack.ui.components.NavTab
@@ -53,48 +61,30 @@ import com.batstate.triketrack.ui.theme.PaytoneOne
 import com.batstate.triketrack.ui.theme.TealNight
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import io.github.jan.supabase.auth.auth
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 
-private data class Trip(
+private data class TripItem(
     val initials: String,
     val name: String,
     val plate: String,
     val time: String
 )
 
-private data class TripGroup(val label: String, val trips: List<Trip>)
+private data class TripGroup(val label: String, val trips: List<TripItem>)
 
-// Sample data muna. Firebase ang magiging source nito mamaya.
-private val sampleGroups = listOf(
-    TripGroup(
-        "TODAY",
-        listOf(Trip("BM", "Ben Mercado", "4821 KX", "7:42 AM"))
-    ),
-    TripGroup(
-        "YESTERDAY",
-        listOf(
-            Trip("RC", "Rolando Castillo", "7310 MN", "5:18 PM"),
-            Trip("JM", "Jun Maranan", "2296 BT", "7:35 AM")
-        )
-    ),
-    TripGroup(
-        "SAT, NOV 7",
-        listOf(
-            Trip("EA", "Efren Aguila", "5583 GH", "6:50 PM"),
-            Trip("BM", "Ben Mercado", "4821 KX", "12:10 PM")
-        )
-    ),
-    TripGroup(
-        "THU, NOV 5",
-        listOf(
-            Trip("JM", "Jun Maranan", "2296 BT", "4:05 PM"),
-            Trip("RC", "Rolando Castillo", "7310 MN", "7:20 AM")
-        )
-    )
-)
+private val manilaZone: ZoneId = ZoneId.of("Asia/Manila")
+private val timeFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+private val dayFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US)
 
 @Composable
 fun PassengerHistoryScreen(onNavigate: (NavTab) -> Unit = {}) {
-    // Dark status bar icons sa light screen na ito
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = (view.context as Activity).window
@@ -104,7 +94,64 @@ fun PassengerHistoryScreen(onNavigate: (NavTab) -> Unit = {}) {
     }
 
     var filter by remember { mutableStateOf("All") }
-    val groups = if (filter == "This week") sampleGroups.take(3) else sampleGroups
+    var loading by remember { mutableStateOf(true) }
+    var rides by remember { mutableStateOf<List<RideRow>>(emptyList()) }
+    val riderProfiles = remember { mutableStateMapOf<String, ParticipantProfile>() }
+    val riderInfos = remember { mutableStateMapOf<String, RiderInfo>() }
+
+    LaunchedEffect(Unit) {
+        loading = true
+        val uid = supabase.auth.currentUserOrNull()?.id
+        if (uid != null) {
+            val fetched = runCatching { RideRepo.getPassengerHistory(uid) }.getOrDefault(emptyList())
+            rides = fetched.filter { it.status == "completed" }
+            rides.mapNotNull { it.riderId }.distinct().forEach { rid ->
+                runCatching { RideRepo.getProfile(rid) }.onSuccess { riderProfiles[rid] = it }
+                runCatching { RideRepo.getRiderInfo(rid) }.onSuccess { riderInfos[rid] = it }
+            }
+        }
+        loading = false
+    }
+
+    val today = LocalDate.now(manilaZone)
+    val startOfWeek = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    val startOfMonth = today.withDayOfMonth(1)
+
+    val monthRides = rides.filter { rideDate(it) >= startOfMonth }
+    val monthTotalFares = monthRides.sumOf { it.total ?: 0 }
+    val monthUniqueRiders = monthRides.mapNotNull { it.riderId }.distinct().size
+    val monthPassengers = monthRides.sumOf { it.passengers }
+
+    val filteredRides = when (filter) {
+        "This week" -> rides.filter { rideDate(it) >= startOfWeek }
+        "This month" -> monthRides
+        else -> rides
+    }
+
+    val groups = filteredRides
+        .groupBy { rideDate(it) }
+        .entries
+        .sortedByDescending { it.key }
+        .map { (date, list) ->
+            val label = when (date) {
+                today -> "TODAY"
+                today.minusDays(1) -> "YESTERDAY"
+                else -> date.format(dayFmt).uppercase(Locale.US)
+            }
+            TripGroup(
+                label = label,
+                trips = list.map { r ->
+                    val name = r.riderId?.let { riderProfiles[it]?.fullName } ?: "Trike Rider"
+                    val plate = r.riderId?.let { riderInfos[it]?.plate }?.takeIf { it.isNotBlank() } ?: "GCH"
+                    TripItem(
+                        initials = passengerHistoryInitials(name),
+                        name = name,
+                        plate = plate,
+                        time = formatRideTime(r)
+                    )
+                }
+            )
+        }
 
     Box(
         modifier = Modifier
@@ -130,11 +177,10 @@ fun PassengerHistoryScreen(onNavigate: (NavTab) -> Unit = {}) {
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .background(Gray100, CircleShape)
-                        .clickable { },
+                        .background(Gray100, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(TrikeIcons.Calendar, "Pick a date", tint = Ink900, modifier = Modifier.size(20.dp))
+                    Icon(TrikeIcons.Calendar, "Calendar", tint = Ink900, modifier = Modifier.size(20.dp))
                 }
             }
 
@@ -155,12 +201,12 @@ fun PassengerHistoryScreen(onNavigate: (NavTab) -> Unit = {}) {
                     letterSpacing = 1.2.sp
                 )
                 Spacer(Modifier.height(4.dp))
-                Text("12 rides", color = White, fontFamily = PaytoneOne, fontSize = 32.sp)
+                Text("${monthRides.size} rides", color = White, fontFamily = PaytoneOne, fontSize = 32.sp)
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatTile("₱195", "Total fares", Gold, Modifier.weight(1f))
-                    StatTile("4", "Riders", White, Modifier.weight(1f))
-                    StatTile("13", "Passengers", White, Modifier.weight(1f))
+                    StatTile("₱%,d".format(monthTotalFares), "Total fares", Gold, Modifier.weight(1f))
+                    StatTile("$monthUniqueRiders", "Riders", White, Modifier.weight(1f))
+                    StatTile("$monthPassengers", "Passengers", White, Modifier.weight(1f))
                 }
             }
 
@@ -173,20 +219,32 @@ fun PassengerHistoryScreen(onNavigate: (NavTab) -> Unit = {}) {
                 }
             }
 
-            // Trips
-            groups.forEach { group ->
-                Spacer(Modifier.height(24.dp))
+            if (loading) {
+                Spacer(Modifier.height(28.dp))
+                Text("Loading your rides…", color = Gray500, fontFamily = Nunito, fontSize = 14.sp)
+            } else if (groups.isEmpty()) {
+                Spacer(Modifier.height(28.dp))
                 Text(
-                    text = group.label,
+                    "No completed rides yet for this filter.",
                     color = Gray500,
                     fontFamily = Nunito,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    letterSpacing = 1.2.sp
+                    fontSize = 14.sp
                 )
-                Spacer(Modifier.height(12.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    group.trips.forEach { trip -> TripRow(trip) }
+            } else {
+                groups.forEach { group ->
+                    Spacer(Modifier.height(24.dp))
+                    Text(
+                        text = group.label,
+                        color = Gray500,
+                        fontFamily = Nunito,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        letterSpacing = 1.2.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        group.trips.forEach { trip -> TripRow(trip) }
+                    }
                 }
             }
         }
@@ -206,11 +264,36 @@ fun PassengerHistoryScreen(onNavigate: (NavTab) -> Unit = {}) {
     }
 }
 
+private fun rideDate(ride: RideRow): LocalDate {
+    val raw = ride.completedAt ?: ride.requestedAt
+    return runCatching {
+        OffsetDateTime.parse(raw).atZoneSameInstant(manilaZone).toLocalDate()
+    }.getOrElse {
+        runCatching { LocalDate.parse(ride.dayKey) }.getOrElse { LocalDate.now(manilaZone) }
+    }
+}
+
+private fun formatRideTime(ride: RideRow): String {
+    val raw = ride.completedAt ?: ride.requestedAt ?: return ""
+    return runCatching {
+        OffsetDateTime.parse(raw).atZoneSameInstant(manilaZone).format(timeFmt)
+    }.getOrDefault("")
+}
+
+private fun passengerHistoryInitials(name: String): String {
+    val parts = name.trim().split(" ").filter { it.isNotBlank() }
+    return when {
+        parts.isEmpty() -> "?"
+        parts.size == 1 -> parts[0].take(2).uppercase()
+        else -> (parts.first().take(1) + parts.last().take(1)).uppercase()
+    }
+}
+
 @Composable
 private fun StatTile(
     value: String,
     label: String,
-    valueColor: androidx.compose.ui.graphics.Color,
+    valueColor: Color,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -245,7 +328,7 @@ private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun TripRow(trip: Trip) {
+private fun TripRow(trip: TripItem) {
     val shape = RoundedCornerShape(20.dp)
     Row(
         modifier = Modifier

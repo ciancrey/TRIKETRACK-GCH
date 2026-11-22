@@ -188,11 +188,14 @@ class MainActivity : ComponentActivity() {
                             navArgument("total") { type = NavType.IntType }
                         )
                     ) { entry ->
+                        val rideId = entry.arguments?.getString("rideId").orEmpty()
                         RiderOnTheWayScreen(
+                            rideId = rideId,
                             passengers = entry.arguments?.getInt("pax") ?: 2,
                             heavyLoad = entry.arguments?.getBoolean("heavy") ?: true,
                             total = entry.arguments?.getInt("total") ?: 30,
-                            onNavigate = goTab
+                            onNavigate = goTab,
+                            onDone = { nav.popBackStack(Routes.PASSENGER, false) }
                         )
                     }
 
@@ -200,14 +203,18 @@ class MainActivity : ComponentActivity() {
                     composable(Routes.RIDER) {
                         RiderHomeScreen(
                             onNavigate = goRiderTab,
-                            onAccept = { nav.navigate("pickup") },
+                            onAccept = { rideId -> nav.navigate("pickup/$rideId") },
                             onEarnings = { nav.navigate("earnings") }
                         )
                     }
-                    composable("pickup") {
+                    composable(
+                        route = "pickup/{rideId}",
+                        arguments = listOf(navArgument("rideId") { type = NavType.StringType })
+                    ) { entry ->
+                        val rideId = entry.arguments?.getString("rideId").orEmpty()
                         PickingUpScreen(
-                            onPickedUp = { nav.popBackStack(Routes.RIDER, false) },
-                            onCantFind = { nav.popBackStack(Routes.RIDER, false) }
+                            rideId = rideId,
+                            onFinished = { nav.popBackStack(Routes.RIDER, false) }
                         )
                     }
                     composable("earnings") {

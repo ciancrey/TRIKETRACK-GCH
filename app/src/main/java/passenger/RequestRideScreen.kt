@@ -1,7 +1,6 @@
 package com.batstate.triketrack.ui.passenger
 
 import android.app.Activity
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -36,9 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -47,9 +43,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.RideRepo
+import com.batstate.triketrack.ui.components.OsmGchMap
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
-import kotlinx.coroutines.launch
 import com.batstate.triketrack.ui.theme.GoldDeep
 import com.batstate.triketrack.ui.theme.GoldSoft
 import com.batstate.triketrack.ui.theme.Gray100
@@ -58,11 +54,6 @@ import com.batstate.triketrack.ui.theme.Gray300
 import com.batstate.triketrack.ui.theme.Gray500
 import com.batstate.triketrack.ui.theme.Gray600
 import com.batstate.triketrack.ui.theme.Ink900
-import com.batstate.triketrack.ui.theme.MapBlock
-import com.batstate.triketrack.ui.theme.MapLabel
-import com.batstate.triketrack.ui.theme.MapLand
-import com.batstate.triketrack.ui.theme.MapPark
-import com.batstate.triketrack.ui.theme.MapRoad
 import com.batstate.triketrack.ui.theme.Nunito
 import com.batstate.triketrack.ui.theme.PaytoneOne
 import com.batstate.triketrack.ui.theme.Teal
@@ -70,8 +61,10 @@ import com.batstate.triketrack.ui.theme.TealDeep
 import com.batstate.triketrack.ui.theme.TealSoft
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import kotlinx.coroutines.launch
 
 private const val FARE_PER_PASSENGER = 15
+private const val HEAVY_LOAD_SURCHARGE = 9
 private const val MAX_PASSENGERS = 4
 
 @Composable
@@ -80,7 +73,6 @@ fun RequestRideScreen(
     onRequested: (rideId: String, passengers: Int, heavyLoad: Boolean, total: Int) -> Unit =
         { _, _, _, _ -> }
 ) {
-    // Dark status bar icons sa light screen na ito
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = (view.context as Activity).window
@@ -92,10 +84,16 @@ fun RequestRideScreen(
     var pax by remember { mutableStateOf(2) }
     var heavy by remember { mutableStateOf(true) }
     var spot by remember { mutableStateOf("Narra St.") }
+    var pickupLat by remember { mutableStateOf(CampusPins.Narra.lat) }
+    var pickupLng by remember { mutableStateOf(CampusPins.Narra.lng) }
+    var recenterTick by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val total = pax * FARE_PER_PASSENGER
+
+    val baseFare = pax * FARE_PER_PASSENGER
+    val surcharge = if (heavy) HEAVY_LOAD_SURCHARGE else 0
+    val total = baseFare + surcharge
 
     Column(
         modifier = Modifier
@@ -136,9 +134,84 @@ fun RequestRideScreen(
                 )
             }
 
-            PinMap(pax)
+            // Real OpenStreetMap draggable pickup pin
+            OsmGchMap(
+                centerLat = pickupLat,
+                centerLng = pickupLng,
+                zoom = 17.5,
+                recenterKey = recenterTick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp),
+                onCenterChanged = { lat, lng ->
+                    pickupLat = lat
+                    pickupLng = lng
+                    spot = "Pinned spot"
+                }
+            ) {
+                // Fixed center pin (user drags the map beneath it)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(40.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val pinShape = RoundedCornerShape(
+                        topStartPercent = 50,
+                        topEndPercent = 50,
+                        bottomEndPercent = 50,
+                        bottomStartPercent = 0
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .shadow(4.dp, pinShape)
+                            .rotate(-45f)
+                            .background(Gold, pinShape)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .background(Ink900, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("$pax", color = White, fontFamily = PaytoneOne, fontSize = 11.sp)
+                    }
+                }
 
-            PickupCard(spot = spot, onSpot = { spot = it })
+                // Drag hint pill
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 12.dp, bottom = 12.dp)
+                        .shadow(4.dp, RoundedCornerShape(15.dp))
+                        .background(White, RoundedCornerShape(15.dp))
+                        .height(30.dp)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(TrikeIcons.Pin, null, tint = GoldDeep, modifier = Modifier.size(14.dp))
+                    Text(
+                        "Drag map to your exact pickup spot",
+                        color = Ink900,
+                        fontFamily = Nunito,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            PickupCard(
+                spot = spot,
+                coordsText = String.format("%.4f, %.4f", pickupLat, pickupLng),
+                onSpot = { chosen ->
+                    spot = chosen
+                    val pin = CampusPins.forLabel(chosen)
+                    pickupLat = pin.lat
+                    pickupLng = pin.lng
+                    recenterTick += 1
+                }
+            )
 
             // Passengers + Heavy load
             Column(
@@ -177,7 +250,7 @@ fun RequestRideScreen(
                 ) {
                     IconTile(TrikeIcons.Package, Gray100, Ink900)
                     Column(Modifier.weight(1f)) {
-                        Text("Heavy load", color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
+                        Text("Heavy load (+₱$HEAVY_LOAD_SURCHARGE)", color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
                         Text(
                             "Bags, laptops or project materials",
                             color = Gray500,
@@ -189,30 +262,7 @@ fun RequestRideScreen(
                 }
             }
 
-            FareCard(pax = pax, total = total)
-
-            // SMS note
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(TealSoft, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(TrikeIcons.Sms, null, tint = TealDeep, modifier = Modifier.size(20.dp))
-                Text(
-                    text = "No data? We send this request by SMS automatically.",
-                    color = TealDeep,
-                    fontFamily = Nunito,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 13.sp,
-                    lineHeight = 18.85.sp,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Box(Modifier.height(4.dp))
+            FareCard(pax = pax, surcharge = surcharge, total = total)
 
             error?.let { msg ->
                 Text(
@@ -242,11 +292,9 @@ fun RequestRideScreen(
                             loading = true
                             error = null
                             try {
-                                val pin = CampusPins.forLabel(spot)
-                                // Dropoff: same campus for MVP (fixed GCH hops)
                                 val ride = RideRepo.requestRide(
-                                    pickupLat = pin.lat,
-                                    pickupLng = pin.lng,
+                                    pickupLat = pickupLat,
+                                    pickupLng = pickupLng,
                                     dropLat = CampusPins.MainGate.lat,
                                     dropLng = CampusPins.MainGate.lng,
                                     passengers = pax,
@@ -260,7 +308,7 @@ fun RequestRideScreen(
                                     ride.total ?: total
                                 )
                             } catch (e: Exception) {
-                                error = e.message?.take(120) ?: "Hindi ma-request ang ride. Subukan ulit."
+                                error = RideRepo.cleanError(e, "Hindi ma-request ang ride. Subukan ulit.")
                             } finally {
                                 loading = false
                             }
@@ -281,121 +329,8 @@ fun RequestRideScreen(
     }
 }
 
-// ───────────── Map with pin ─────────────
-
 @Composable
-private fun PinMap(pax: Int) {
-    val shape = RoundedCornerShape(24.dp)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(170.dp)
-            .clip(shape)
-            .background(MapLand)
-            .border(1.dp, Gray200, shape)
-    ) {
-        Canvas(Modifier.matchParentSize()) {
-            val d = density
-            var y = 6f
-            while (y < 190f) {
-                var x = 6f
-                while (x < 460f) {
-                    drawRoundRect(
-                        MapBlock,
-                        Offset(x * d, y * d),
-                        Size(32f * d, 24f * d),
-                        CornerRadius(4f * d)
-                    )
-                    x += 40f
-                }
-                y += 34f
-            }
-            drawRoundRect(
-                MapPark,
-                Offset(18f * d, 110f * d),
-                Size(120f * d, 70f * d),
-                CornerRadius(22f * d)
-            )
-            drawLine(
-                MapRoad,
-                Offset(-10f * d, 78f * d),
-                Offset(size.width + 10f * d, 74f * d),
-                strokeWidth = 16f * d
-            )
-            drawLine(
-                MapRoad,
-                Offset(size.width * 0.52f, -10f * d),
-                Offset(size.width * 0.52f, size.height + 10f * d),
-                strokeWidth = 14f * d
-            )
-        }
-
-        Text(
-            text = "Narra St.",
-            color = MapLabel,
-            fontFamily = Nunito,
-            fontSize = 10.sp,
-            letterSpacing = 0.4.sp,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset(x = 232.dp, y = 62.dp)
-        )
-
-        // Pin
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = 55.dp)
-                .size(40.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .shadow(4.dp, RoundedCornerShape(topStartPercent = 50, topEndPercent = 50, bottomEndPercent = 50, bottomStartPercent = 0))
-                    .rotate(-45f)
-                    .background(
-                        Gold,
-                        RoundedCornerShape(topStartPercent = 50, topEndPercent = 50, bottomEndPercent = 50, bottomStartPercent = 0)
-                    )
-            )
-            Box(
-                modifier = Modifier
-                    .size(18.dp)
-                    .background(Ink900, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("$pax", color = White, fontFamily = PaytoneOne, fontSize = 11.sp)
-            }
-        }
-
-        // Hint
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 12.dp, bottom = 12.dp)
-                .shadow(4.dp, RoundedCornerShape(15.dp))
-                .background(White, RoundedCornerShape(15.dp))
-                .height(30.dp)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(TrikeIcons.Pin, null, tint = GoldDeep, modifier = Modifier.size(14.dp))
-            Text(
-                "Drag the map to your exact spot",
-                color = Ink900,
-                fontFamily = Nunito,
-                fontSize = 12.sp
-            )
-        }
-    }
-}
-
-// ───────────── Pickup card ─────────────
-
-@Composable
-private fun PickupCard(spot: String, onSpot: (String) -> Unit) {
+private fun PickupCard(spot: String, coordsText: String, onSpot: (String) -> Unit) {
     val shape = RoundedCornerShape(24.dp)
     Column(
         modifier = Modifier
@@ -414,19 +349,12 @@ private fun PickupCard(spot: String, onSpot: (String) -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text("Pickup point", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
                 Text(
-                    text = if (spot == "Narra St.") "Narra St., near Dorm 3" else spot,
+                    text = if (spot == "Pinned spot") "Pinned ($coordsText)" else spot,
                     color = Ink900,
                     fontFamily = PaytoneOne,
                     fontSize = 15.sp
                 )
             }
-            Text(
-                "Change",
-                color = Teal,
-                fontFamily = PaytoneOne,
-                fontSize = 13.sp,
-                modifier = Modifier.clickable { }
-            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RideSpotChip("Narra St.", TrikeIcons.Home, spot == "Narra St.") { onSpot("Narra St.") }
@@ -463,10 +391,8 @@ private fun RideSpotChip(label: String, icon: ImageVector, selected: Boolean, on
     }
 }
 
-// ───────────── Fare card ─────────────
-
 @Composable
-private fun FareCard(pax: Int, total: Int) {
+private fun FareCard(pax: Int, surcharge: Int, total: Int) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -474,8 +400,10 @@ private fun FareCard(pax: Int, total: Int) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        FareRow("Fixed GCH fare", "₱$FARE_PER_PASSENGER / passenger")
-        FareRow("Passengers", "× $pax")
+        FareRow("Fixed GCH fare", "₱$FARE_PER_PASSENGER × $pax")
+        if (surcharge > 0) {
+            FareRow("Heavy load surcharge", "₱$surcharge")
+        }
         Box(
             Modifier
                 .fillMaxWidth()
@@ -517,10 +445,8 @@ private fun FareRow(label: String, value: String) {
     }
 }
 
-// ───────────── Small controls ─────────────
-
 @Composable
-private fun IconTile(icon: ImageVector, bg: androidx.compose.ui.graphics.Color, tint: androidx.compose.ui.graphics.Color) {
+private fun IconTile(icon: ImageVector, bg: Color, tint: Color) {
     Box(
         modifier = Modifier
             .size(40.dp)

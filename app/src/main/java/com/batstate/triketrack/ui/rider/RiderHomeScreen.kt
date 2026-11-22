@@ -1,6 +1,13 @@
 package com.batstate.triketrack.ui.rider
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,10 +34,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,14 +50,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.MyProfile
+import com.batstate.triketrack.data.ParticipantProfile
+import com.batstate.triketrack.data.RideRepo
+import com.batstate.triketrack.data.RideRow
+import com.batstate.triketrack.data.RiderEarningsSummary
 import com.batstate.triketrack.data.UserRepo
+import com.batstate.triketrack.data.supabase
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.GchMap
 import com.batstate.triketrack.ui.components.MarkerType
@@ -74,17 +91,21 @@ import com.batstate.triketrack.ui.theme.TealDeep
 import com.batstate.triketrack.ui.theme.TealSoft
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import com.google.android.gms.location.LocationServices
+import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.delay
-
-private enum class RiderState { Off, Waiting, Request, Taken }
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 @Composable
 fun RiderHomeScreen(
     onNavigate: (NavTab) -> Unit = {},
-    onAccept: () -> Unit = {},
+    onAccept: (rideId: String) -> Unit = {},
     onEarnings: () -> Unit = {}
 ) {
-    // Dark status bar icons sa light screen na ito
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = (view.context as Activity).window
@@ -93,38 +114,101 @@ fun RiderHomeScreen(
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
-    var state by rememberSaveable { mutableStateOf(RiderState.Off) }
-    var secondsLeft by remember { mutableStateOf(15) }
-    val onDuty = state != RiderState.Off
-
-    // Totoong pangalan ng naka-login na rider
     var me by remember { mutableStateOf<MyProfile?>(null) }
-    LaunchedEffect(Unit) {
-        me = try { UserRepo.me() } catch (e: Exception) { null }
-    }
+    var onDuty by remember { mutableStateOf(false) }
+    var dutyLoading by remember { mutableStateOf(false) }
+    var bannerMessage by remember { mutableStateOf<String?>(null) }
+    var takenMessage by remember { mutableStateOf<String?>(null) }
+    var acceptingId by remember { mutableStateOf<String?>(null) }
+    var todaySummary by remember { mutableStateOf<RiderEarningsSummary?>(null) }
+    var pendingRides by remember { mutableStateOf<List<RideRow>>(emptyList()) }
+    val declinedIds = remember { mutableStateListOf<String>() }
+    val passengerProfiles = remember { mutableStateMapOf<String, ParticipantProfile>() }
 
-    // Simulation ng pagdating ng request (papalitan ng totoong request sa susunod na stage)
-    LaunchedEffect(state) {
-        when (state) {
-            RiderState.Waiting -> {
-                delay(3000)
-                secondsLeft = 15
-                state = RiderState.Request
-            }
-            RiderState.Request -> {
-                while (secondsLeft > 0) {
-                    delay(1000)
-                    secondsLeft -= 1
-                }
-                state = RiderState.Taken
-            }
-            RiderState.Taken -> {
-                delay(8000)
-                state = RiderState.Waiting
-            }
-            RiderState.Off -> {}
+    suspend fun activateDuty() {
+        dutyLoading = true
+        bannerMessage = null
+        try {
+            val loc = getLastLocationOrNull(context)
+            val lat = loc?.latitude ?: CampusPins.MainGate.lat
+            val lng = loc?.longitude ?: CampusPins.MainGate.lng
+            RideRepo.goOnDuty(lat, lng)
+            onDuty = true
+        } catch (e: Exception) {
+            bannerMessage = RideRepo.cleanError(e, "Could not go on duty.")
+        } finally {
+            dutyLoading = false
         }
     }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { granted ->
+        val allowed = granted[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                granted[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (allowed) {
+            scope.launch { activateDuty() }
+        } else {
+            bannerMessage = "Location permission is required to go on duty and receive nearby pickups."
+        }
+    }
+
+    // Load profile, auto-resume any active trip, restore duty state, and fetch today's earnings
+    LaunchedEffect(Unit) {
+        me = runCatching { UserRepo.me() }.getOrNull()
+        val uid = supabase.auth.currentUserOrNull()?.id
+        if (uid != null) {
+            val activeRide = runCatching { RideRepo.getActiveRiderRide(uid) }.getOrNull()
+            if (activeRide != null) {
+                onAccept(activeRide.id)
+                return@LaunchedEffect
+            }
+            val info = runCatching { RideRepo.getRiderInfo(uid) }.getOrNull()
+            if (info != null) onDuty = info.onDuty
+        }
+        todaySummary = runCatching { RideRepo.getRiderEarningsSummary("today") }.getOrNull()
+    }
+
+    // Share live GPS every 5 seconds while on duty
+    LaunchedEffect(onDuty) {
+        if (!onDuty) return@LaunchedEffect
+        while (onDuty) {
+            if (hasLocationPermission(context)) {
+                val loc = getLastLocationOrNull(context)
+                if (loc != null) {
+                    runCatching { RideRepo.updateRiderPosition(loc.latitude, loc.longitude) }
+                }
+            }
+            delay(5_000)
+        }
+    }
+
+    // Observe real nearby pending requests via Supabase Realtime while on duty
+    LaunchedEffect(onDuty) {
+        if (!onDuty) {
+            pendingRides = emptyList()
+            return@LaunchedEffect
+        }
+        while (onDuty) {
+            try {
+                RideRepo.observePendingRequests(radiusMeters = 1500).collect { list ->
+                    pendingRides = list
+                    list.mapNotNull { it.passengerId }.distinct().forEach { pid ->
+                        if (!passengerProfiles.containsKey(pid)) {
+                            runCatching { RideRepo.getProfile(pid) }
+                                .onSuccess { passengerProfiles[pid] = it }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                delay(3_000)
+            }
+        }
+    }
+
+    val visibleRequests = pendingRides.filter { it.id !in declinedIds }
+    val activeRequest = visibleRequests.firstOrNull()
+    val otherRequests = visibleRequests.drop(1)
 
     Box(
         modifier = Modifier
@@ -142,6 +226,7 @@ fun RiderHomeScreen(
             RiderHeader(
                 name = me?.firstName ?: "",
                 initials = me?.initials ?: "",
+                todayGross = todaySummary?.gross ?: 0,
                 onEarnings = onEarnings
             )
 
@@ -152,24 +237,57 @@ fun RiderHomeScreen(
                     selected = onDuty,
                     isOn = true,
                     modifier = Modifier.weight(1f)
-                ) { if (!onDuty) state = RiderState.Waiting }
+                ) {
+                    if (!onDuty && !dutyLoading) {
+                        if (me != null && me?.verified == false) {
+                            bannerMessage = "Your rider account is pending admin verification."
+                        } else if (hasLocationPermission(context)) {
+                            scope.launch { activateDuty() }
+                        } else {
+                            permissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
+                    }
+                }
                 DutyOption(
                     title = "Off duty",
                     subtitle = if (onDuty) "Stop sharing" else "Hidden on map",
                     selected = !onDuty,
                     isOn = false,
                     modifier = Modifier.weight(1f)
-                ) { state = RiderState.Off }
+                ) {
+                    if (onDuty && !dutyLoading) {
+                        scope.launch {
+                            dutyLoading = true
+                            bannerMessage = null
+                            runCatching { RideRepo.goOffDuty() }
+                                .onSuccess { onDuty = false }
+                                .onFailure { bannerMessage = RideRepo.cleanError(it, "Could not go off duty.") }
+                            dutyLoading = false
+                        }
+                    }
+                }
             }
 
-            // Toast: request taken
-            if (state == RiderState.Taken) TakenToast()
+            bannerMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    color = Danger,
+                    fontFamily = Nunito,
+                    fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
-            // Info note
+            takenMessage?.let { msg -> TakenToast(msg) }
+
             DutyNote(onDuty)
 
             if (!onDuty) {
-                // ───── OFF DUTY ─────
                 SectionHeader("Your area") { Pill("Hidden", Gray100, Gray600) }
                 HiddenMap()
 
@@ -188,33 +306,51 @@ fun RiderHomeScreen(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TodayTile("8", "Trips", Modifier.weight(1f))
-                    TodayTile("12", "Passengers", Modifier.weight(1f))
-                    TodayTile("3h 20m", "Online", Modifier.weight(1f))
+                    TodayTile("${todaySummary?.trips ?: 0}", "Trips", Modifier.weight(1f))
+                    TodayTile("${todaySummary?.passengers ?: 0}", "Passengers", Modifier.weight(1f))
+                    TodayTile(formatOnlineDuration(todaySummary?.onlineSeconds ?: 0), "Online", Modifier.weight(1f))
                 }
             } else {
-                // ───── ON DUTY ─────
-                val newCount = when (state) {
-                    RiderState.Request -> 2
-                    RiderState.Taken -> 1
-                    else -> 0
-                }
                 SectionHeader("Pickup requests near you") {
-                    Pill("$newCount new", GoldSoft, GoldDeep)
+                    Pill("${visibleRequests.size} new", GoldSoft, GoldDeep)
                 }
-                LiveRequestMap(state)
+                LiveRequestMap(hasRequest = activeRequest != null, paxCount = activeRequest?.passengers ?: 1)
 
-                when (state) {
-                    RiderState.Request -> {
-                        RequestCard(
-                            secondsLeft = secondsLeft,
-                            onDecline = { state = RiderState.Waiting },
-                            onAccept = { state = RiderState.Waiting; onAccept() }
-                        )
+                if (activeRequest != null) {
+                    val passengerName = activeRequest.passengerId?.let { passengerProfiles[it]?.fullName }
+                        ?: "Passenger"
+                    RequestCard(
+                        ride = activeRequest,
+                        passengerName = passengerName,
+                        busy = acceptingId == activeRequest.id,
+                        onDecline = { declinedIds.add(activeRequest.id) },
+                        onAccept = {
+                            if (acceptingId != null) return@RequestCard
+                            scope.launch {
+                                acceptingId = activeRequest.id
+                                takenMessage = null
+                                runCatching { RideRepo.acceptRide(activeRequest.id) }
+                                    .onSuccess { claimed ->
+                                        onAccept(claimed.id)
+                                    }
+                                    .onFailure {
+                                        takenMessage = "$passengerName’s ride was accepted by another rider or expired."
+                                        declinedIds.add(activeRequest.id)
+                                    }
+                                acceptingId = null
+                            }
+                        }
+                    )
+                    if (otherRequests.isNotEmpty()) {
                         Text("Also waiting", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
-                        AlsoWaitingRow()
+                        otherRequests.forEach { other ->
+                            val otherName = other.passengerId?.let { passengerProfiles[it]?.fullName }
+                                ?: "Passenger"
+                            AlsoWaitingRow(ride = other, passengerName = otherName)
+                        }
                     }
-                    else -> WaitingCard()
+                } else {
+                    WaitingCard()
                 }
             }
 
@@ -228,25 +364,6 @@ fun RiderHomeScreen(
                 Text("Batangas City", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
             }
             WeatherStrip()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(TealSoft, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(TrikeIcons.Bell, null, tint = TealDeep, modifier = Modifier.size(20.dp))
-                Text(
-                    "Rain is expected around 3 PM. More students may request rides.",
-                    color = TealDeep,
-                    fontFamily = Nunito,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 13.sp,
-                    lineHeight = 18.85.sp,
-                    modifier = Modifier.weight(1f)
-                )
-            }
         }
 
         // Nav island + connection bubble
@@ -264,10 +381,42 @@ fun RiderHomeScreen(
     }
 }
 
+private fun hasLocationPermission(context: Context): Boolean {
+    val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+    val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+    return fine == PackageManager.PERMISSION_GRANTED || coarse == PackageManager.PERMISSION_GRANTED
+}
+
+@SuppressLint("MissingPermission")
+private suspend fun getLastLocationOrNull(context: Context): Location? {
+    if (!hasLocationPermission(context)) return null
+    val client = LocationServices.getFusedLocationProviderClient(context)
+    return suspendCancellableCoroutine { cont ->
+        client.lastLocation
+            .addOnSuccessListener { loc -> if (cont.isActive) cont.resume(loc) }
+            .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+    }
+}
+
+private fun formatOnlineDuration(seconds: Int): String {
+    val hours = seconds / 3600
+    val mins = (seconds % 3600) / 60
+    return if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
+}
+
+private fun riderInitialsOf(name: String): String {
+    val parts = name.trim().split(" ").filter { it.isNotBlank() }
+    return when {
+        parts.isEmpty() -> "?"
+        parts.size == 1 -> parts[0].take(2).uppercase()
+        else -> (parts.first().take(1) + parts.last().take(1)).uppercase()
+    }
+}
+
 // ───────────── Header ─────────────
 
 @Composable
-private fun RiderHeader(name: String, initials: String, onEarnings: () -> Unit) {
+private fun RiderHeader(name: String, initials: String, todayGross: Int, onEarnings: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -286,7 +435,7 @@ private fun RiderHeader(name: String, initials: String, onEarnings: () -> Unit) 
                 Text(initials, color = Gold, fontFamily = PaytoneOne, fontSize = 15.sp)
             }
             Column {
-                Text("Good morning,", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                Text("Welcome back,", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
                 Text(name, color = Ink900, fontFamily = PaytoneOne, fontSize = 18.sp)
             }
         }
@@ -303,7 +452,7 @@ private fun RiderHeader(name: String, initials: String, onEarnings: () -> Unit) 
             Icon(TrikeIcons.Chart, null, tint = Ink900, modifier = Modifier.size(18.dp))
             Column {
                 Text("Earnings", color = Ink900.copy(alpha = 0.7f), fontFamily = Nunito, fontSize = 10.sp)
-                Text("₱180 today", color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+                Text("₱$todayGross today", color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
             }
         }
     }
@@ -497,13 +646,13 @@ private fun HiddenMap() {
 }
 
 @Composable
-private fun LiveRequestMap(state: RiderState) {
+private fun LiveRequestMap(hasRequest: Boolean, paxCount: Int) {
     GchMap(
         Modifier
             .fillMaxWidth()
             .height(380.dp)
     ) { sx ->
-        if (state == RiderState.Request) {
+        if (hasRequest) {
             Canvas(Modifier.matchParentSize()) {
                 drawLine(
                     color = Gold,
@@ -518,10 +667,7 @@ private fun LiveRequestMap(state: RiderState) {
             }
         }
 
-        TrikeMarker(MarkerType.Available, Modifier.offset((108f * sx).dp - 22.dp, 209.dp - 22.dp))
-        TrikeMarker(MarkerType.Available, Modifier.offset((330f * sx).dp - 22.dp, 231.dp - 22.dp))
-
-        // Ako (rider)
+        // Rider marker
         Box(
             modifier = Modifier
                 .offset((259f * sx).dp - 36.dp, 119.dp - 36.dp)
@@ -541,12 +687,8 @@ private fun LiveRequestMap(state: RiderState) {
             Icon(TrikeIcons.Trike, null, tint = Gold, modifier = Modifier.size(22.dp))
         }
 
-        // Numbered pickup pins
-        if (state == RiderState.Request) {
-            NumberPin(2, Modifier.offset((150f * sx).dp - 16.dp, 98.dp - 16.dp))
-        }
-        if (state == RiderState.Request || state == RiderState.Taken) {
-            NumberPin(1, Modifier.offset((259f * sx).dp - 16.dp, 295.dp - 16.dp))
+        if (hasRequest) {
+            NumberPin(paxCount, Modifier.offset((150f * sx).dp - 16.dp, 98.dp - 16.dp))
         }
     }
 }
@@ -580,9 +722,17 @@ private fun NumberPin(number: Int, modifier: Modifier = Modifier) {
 // ───────────── Request cards ─────────────
 
 @Composable
-private fun RequestCard(secondsLeft: Int, onDecline: () -> Unit, onAccept: () -> Unit) {
+private fun RequestCard(
+    ride: RideRow,
+    passengerName: String,
+    busy: Boolean,
+    onDecline: () -> Unit,
+    onAccept: () -> Unit
+) {
     val shape = RoundedCornerShape(28.dp)
-    val timer = "0:${secondsLeft.toString().padStart(2, '0')}"
+    val pickupLabel = CampusPins.labelFor(ride.pickupLat, ride.pickupLng)
+    val paxLabel = if (ride.passengers == 1) "1 passenger" else "${ride.passengers} passengers"
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -613,7 +763,7 @@ private fun RequestCard(secondsLeft: Int, onDecline: () -> Unit, onAccept: () ->
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(TrikeIcons.Clock, null, tint = Gold, modifier = Modifier.size(14.dp))
-                Text(timer, color = White, fontFamily = PaytoneOne, fontSize = 13.sp)
+                Text("Live", color = White, fontFamily = PaytoneOne, fontSize = 13.sp)
             }
         }
 
@@ -628,31 +778,27 @@ private fun RequestCard(secondsLeft: Int, onDecline: () -> Unit, onAccept: () ->
                     .background(TealSoft, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Text("AR", color = TealDeep, fontFamily = PaytoneOne, fontSize = 16.sp)
+                Text(riderInitialsOf(passengerName), color = TealDeep, fontFamily = PaytoneOne, fontSize = 16.sp)
             }
             Column(Modifier.weight(1f)) {
-                Text("Andrea Reyes", color = White, fontFamily = PaytoneOne, fontSize = 18.sp)
+                Text(passengerName, color = White, fontFamily = PaytoneOne, fontSize = 18.sp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(TrikeIcons.Pin, null, tint = Gold, modifier = Modifier.size(14.dp))
-                    Text(
-                        "Narra St., near Dorm 3",
-                        color = Gray300,
-                        fontFamily = Nunito,
-                        fontSize = 13.sp
-                    )
+                    Text(pickupLabel, color = Gray300, fontFamily = Nunito, fontSize = 13.sp)
                 }
             }
-            Text("₱30", color = Gold, fontFamily = PaytoneOne, fontSize = 28.sp)
+            Text("₱${ride.total ?: (ride.passengers * 15)}", color = Gold, fontFamily = PaytoneOne, fontSize = 28.sp)
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DarkChip("2 passengers", TrikeIcons.Users)
-            DarkChip("Heavy load", TrikeIcons.Package)
+            DarkChip(paxLabel, TrikeIcons.Users)
+            if (ride.heavyLoad) {
+                DarkChip("Heavy load", TrikeIcons.Package)
+            }
         }
-        DarkChip("350 m away", TrikeIcons.Navigation)
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -664,7 +810,7 @@ private fun RequestCard(secondsLeft: Int, onDecline: () -> Unit, onAccept: () ->
                     .height(56.dp)
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.5.dp, White.copy(alpha = 0.4f), RoundedCornerShape(28.dp))
-                    .clickable { onDecline() },
+                    .clickable(enabled = !busy) { onDecline() },
                 contentAlignment = Alignment.Center
             ) {
                 Text("Decline", color = White, fontFamily = PaytoneOne, fontSize = 16.sp)
@@ -674,13 +820,18 @@ private fun RequestCard(secondsLeft: Int, onDecline: () -> Unit, onAccept: () ->
                     .weight(1.6f)
                     .height(56.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .background(Gold)
-                    .clickable { onAccept() },
+                    .background(if (busy) Gold.copy(alpha = 0.6f) else Gold)
+                    .clickable(enabled = !busy) { onAccept() },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
             ) {
                 Icon(TrikeIcons.Check, null, tint = Ink900, modifier = Modifier.size(20.dp))
-                Text("TAP TO ACCEPT", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+                Text(
+                    if (busy) "ACCEPTING…" else "TAP TO ACCEPT",
+                    color = Ink900,
+                    fontFamily = PaytoneOne,
+                    fontSize = 16.sp
+                )
             }
         }
 
@@ -712,8 +863,9 @@ private fun DarkChip(label: String, icon: ImageVector) {
 }
 
 @Composable
-private fun AlsoWaitingRow() {
+private fun AlsoWaitingRow(ride: RideRow, passengerName: String) {
     val shape = RoundedCornerShape(20.dp)
+    val pickupLabel = CampusPins.labelFor(ride.pickupLat, ride.pickupLng)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -730,29 +882,24 @@ private fun AlsoWaitingRow() {
                 .background(TealSoft, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Text("PD", color = TealDeep, fontFamily = PaytoneOne, fontSize = 14.sp)
+            Text(riderInitialsOf(passengerName), color = TealDeep, fontFamily = PaytoneOne, fontSize = 14.sp)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Paolo Dimaculangan", color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
+            Text(passengerName, color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(TrikeIcons.Pin, null, tint = GoldDeep, modifier = Modifier.size(14.dp))
-                Text(
-                    "Molave St., near Dorm 1",
-                    color = Gray600,
-                    fontFamily = Nunito,
-                    fontSize = 12.sp
-                )
+                Text(pickupLabel, color = Gray600, fontFamily = Nunito, fontSize = 12.sp)
             }
         }
-        Text("1 pax · ₱15", color = Gray600, fontFamily = Nunito, fontSize = 13.sp)
+        Text("${ride.passengers} pax · ₱${ride.total ?: (ride.passengers * 15)}", color = Gray600, fontFamily = Nunito, fontSize = 13.sp)
     }
 }
 
 @Composable
-private fun TakenToast() {
+private fun TakenToast(message: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -771,9 +918,9 @@ private fun TakenToast() {
             Icon(TrikeIcons.X, null, tint = Danger, modifier = Modifier.size(20.dp))
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Request taken", color = White, fontFamily = PaytoneOne, fontSize = 16.sp)
+            Text("Request unavailable", color = White, fontFamily = PaytoneOne, fontSize = 16.sp)
             Text(
-                "Andrea Reyes's ride (Narra St.) was accepted by another rider.",
+                message,
                 color = Gray300,
                 fontFamily = Nunito,
                 fontSize = 13.sp,

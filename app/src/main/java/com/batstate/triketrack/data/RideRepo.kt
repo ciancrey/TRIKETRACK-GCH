@@ -2,15 +2,26 @@ package com.batstate.triketrack.data
 
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.postgrest.rpc
+import io.github.jan.supabase.realtime.PostgresAction
+import io.github.jan.supabase.realtime.channel
+import io.github.jan.supabase.realtime.postgresChangeFlow
+import io.github.jan.supabase.realtime.realtime
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.UUID
 
 /**
- * Campus pin defaults (GCH / BatState area). Replace with live GPS later.
- * Approx: Pablo Borbon campus vicinity.
+ * Campus pin defaults (GCH / BatState area).
  */
 object CampusPins {
     data class Pin(val label: String, val lat: Double, val lng: Double)
@@ -23,6 +34,13 @@ object CampusPins {
         label.contains("Dorm", ignoreCase = true) -> Dorm3
         label.contains("Gate", ignoreCase = true) -> MainGate
         else -> Narra
+    }
+
+    fun labelFor(lat: Double?, lng: Double?): String {
+        if (lat == null || lng == null) return "GCH Pickup"
+        val pins = listOf(Narra, Dorm3, MainGate)
+        return pins.minByOrNull { (it.lat - lat) * (it.lat - lat) + (it.lng - lng) * (it.lng - lng) }?.label
+            ?: "GCH Pickup"
     }
 }
 
@@ -43,12 +61,81 @@ data class RideRow(
     @SerialName("pickup_lng") val pickupLng: Double? = null,
     @SerialName("drop_lat") val dropLat: Double? = null,
     @SerialName("drop_lng") val dropLng: Double? = null,
+    @SerialName("rebroadcast_count") val rebroadcastCount: Int = 0,
+    @SerialName("day_key") val dayKey: String? = null,
     @SerialName("requested_at") val requestedAt: String? = null,
     @SerialName("accepted_at") val acceptedAt: String? = null,
+    @SerialName("arrived_at") val arrivedAt: String? = null,
+    @SerialName("picked_up_at") val pickedUpAt: String? = null,
+    @SerialName("completed_at") val completedAt: String? = null,
     @SerialName("expires_at") val expiresAt: String? = null
 )
 
+@Serializable
+data class ParticipantProfile(
+    val id: String,
+    @SerialName("full_name") val fullName: String,
+    val phone: String? = null,
+    val role: String? = null
+)
+
+@Serializable
+data class RiderInfo(
+    val id: String,
+    val plate: String = "",
+    @SerialName("body_no") val bodyNo: String? = null,
+    @SerialName("photo_path") val photoPath: String? = null,
+    val verified: Boolean = false,
+    @SerialName("on_duty") val onDuty: Boolean = false,
+    @SerialName("last_lat") val lastLat: Double? = null,
+    @SerialName("last_lng") val lastLng: Double? = null,
+    @SerialName("last_position_at") val lastPositionAt: String? = null
+)
+
+@Serializable
+data class EarningsBreakdownItem(
+    @SerialName("ride_id") val rideId: String? = null,
+    @SerialName("completed_at") val completedAt: String? = null,
+    val day: String? = null,
+    val trips: Int? = null,
+    val passengers: Int = 0,
+    @SerialName("heavy_load") val heavyLoad: Boolean? = null,
+    @SerialName("heavy_trips") val heavyTrips: Int? = null,
+    val total: Int? = null,
+    val gross: Int? = null,
+    val net: Int? = null
+)
+
+@Serializable
+data class RiderEarningsSummary(
+    val period: String = "today",
+    @SerialName("start_date") val startDate: String = "",
+    @SerialName("end_date") val endDate: String = "",
+    val trips: Int = 0,
+    val passengers: Int = 0,
+    @SerialName("heavy_trips") val heavyTrips: Int = 0,
+    val fares: Int = 0,
+    val surcharges: Int = 0,
+    @SerialName("platform_fees") val platformFees: Int = 0,
+    val gross: Int = 0,
+    val net: Int = 0,
+    @SerialName("online_seconds") val onlineSeconds: Int = 0,
+    @SerialName("avg_per_trip") val avgPerTrip: Int = 0,
+    val items: List<EarningsBreakdownItem> = emptyList()
+)
+
 object RideRepo {
+
+    /**
+     * Strips Supabase SDK debug details (URL:, Headers:, etc.) so only the clean error message shows in UI.
+     */
+    fun cleanError(e: Throwable, fallback: String = "Something went wrong."): String {
+        val firstLine = e.message
+            ?.lineSequence()
+            ?.map { it.trim() }
+            ?.firstOrNull { it.isNotEmpty() && !it.startsWith("URL:") && !it.startsWith("Headers:") }
+        return firstLine?.take(140) ?: fallback
+    }
 
     suspend fun requestRide(
         pickupLat: Double,
@@ -72,16 +159,8 @@ object RideRepo {
             }
         )
 
-        return try {
-            result.decodeAs<RideRow>()
-        } catch (_: Exception) {
-            try {
-                result.decodeList<RideRow>().first()
-            } catch (_: Exception) {
-                val id = result.data.trim().removeSurrounding("\"").removeSurrounding("'")
-                getRide(id)
-            }
-        }
+        val id = result.data.trim().removeSurrounding("\"").removeSurrounding("'")
+        return getRide(id)
     }
 
     suspend fun getRide(rideId: String): RideRow {
@@ -90,43 +169,70 @@ object RideRepo {
         }.decodeSingle<RideRow>()
     }
 
-    suspend fun waitUntilNotRequested(
-        rideId: String,
-        timeoutMs: Long = 120_000L,
-        pollEveryMs: Long = 2_000L
-    ): RideRow {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        var latest = getRide(rideId)
-        while (
-            latest.status == "requested" &&
-            System.currentTimeMillis() < deadline
-        ) {
-            kotlinx.coroutines.delay(pollEveryMs)
-            latest = getRide(rideId)
-        }
-        return latest
+    suspend fun getActiveRiderRide(riderId: String): RideRow? {
+        return supabase.from("rides").select {
+            filter {
+                eq("rider_id", riderId)
+                isIn("status", listOf("accepted", "arrived", "picked_up"))
+            }
+            order("requested_at", Order.DESCENDING)
+        }.decodeList<RideRow>().firstOrNull()
     }
 
-    suspend fun cancelRide(rideId: String) {
-        supabase.postgrest.rpc(
-            "transition_ride",
-            buildJsonObject {
-                put("p_ride", rideId)
-                put("p_to", "cancelled")
+    fun observeRide(rideId: String): Flow<RideRow> = flow {
+        val channel = supabase.realtime.channel("ride-$rideId-${UUID.randomUUID()}")
+        try {
+            val updates = channel.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
+                table = "rides"
+                filter("id", FilterOperator.EQ, rideId)
             }
-        )
+            channel.subscribe()
+            emit(getRide(rideId))
+            updates.collect {
+                emit(getRide(rideId))
+            }
+        } finally {
+            withContext(NonCancellable) {
+                runCatching { supabase.realtime.removeChannel(channel) }
+            }
+        }
+    }
+
+    fun observePendingRequests(radiusMeters: Int = 1500): Flow<List<RideRow>> = flow {
+        val channel = supabase.realtime.channel("pending-rides-${UUID.randomUUID()}")
+        try {
+            val changes = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+                table = "rides"
+            }
+            channel.subscribe()
+            emit(pendingRequestsNearMe(radiusMeters))
+            changes.collect {
+                emit(pendingRequestsNearMe(radiusMeters))
+            }
+        } finally {
+            withContext(NonCancellable) {
+                runCatching { supabase.realtime.removeChannel(channel) }
+            }
+        }
+    }
+
+    suspend fun pendingRequestsNearMe(radiusMeters: Int = 1500): List<RideRow> {
+        return supabase.postgrest.rpc(
+            "pending_requests_near_me",
+            buildJsonObject { put("p_radius_m", radiusMeters) }
+        ).decodeList<RideRow>()
     }
 
     suspend fun acceptRide(rideId: String): RideRow {
-        val result = supabase.postgrest.rpc(
+        val claimed = supabase.postgrest.rpc(
             "accept_ride",
             buildJsonObject { put("p_ride", rideId) }
-        )
-        return try {
-            result.decodeAs<RideRow>()
-        } catch (_: Exception) {
-            getRide(rideId)
+        ).decodeAs<Boolean>()
+
+        if (!claimed) {
+            error("Request was already taken by another rider or expired.")
         }
+        return getRide(rideId)
     }
 
     suspend fun transition(rideId: String, to: String) {
@@ -139,6 +245,26 @@ object RideRepo {
         )
     }
 
+    suspend fun cancelRide(rideId: String) = transition(rideId, "cancelled")
+
+    suspend fun expireRequests() {
+        supabase.postgrest.rpc("expire_requests")
+    }
+
+    suspend fun goOnDuty(lat: Double, lng: Double) {
+        supabase.postgrest.rpc(
+            "go_on_duty",
+            buildJsonObject {
+                put("p_lat", lat)
+                put("p_lng", lng)
+            }
+        )
+    }
+
+    suspend fun goOffDuty() {
+        supabase.postgrest.rpc("go_off_duty")
+    }
+
     suspend fun updateRiderPosition(lat: Double, lng: Double) {
         supabase.postgrest.rpc(
             "update_rider_position",
@@ -147,5 +273,48 @@ object RideRepo {
                 put("p_lng", lng)
             }
         )
+    }
+
+    suspend fun getProfile(userId: String): ParticipantProfile {
+        return supabase.from("profiles").select {
+            filter { eq("id", userId) }
+        }.decodeSingle<ParticipantProfile>()
+    }
+
+    suspend fun getRiderInfo(riderId: String): RiderInfo {
+        return supabase.from("riders").select {
+            filter { eq("id", riderId) }
+        }.decodeSingle<RiderInfo>()
+    }
+
+    suspend fun getPassengerHistory(passengerId: String): List<RideRow> {
+        return supabase.from("rides").select {
+            filter { eq("passenger_id", passengerId) }
+            order("requested_at", Order.DESCENDING)
+        }.decodeList<RideRow>()
+    }
+
+    suspend fun getRiderHistory(riderId: String): List<RideRow> {
+        return supabase.from("rides").select {
+            filter { eq("rider_id", riderId) }
+            order("requested_at", Order.DESCENDING)
+        }.decodeList<RideRow>()
+    }
+
+    suspend fun getRiderEarningsSummary(
+        period: String = "today",
+        referenceDate: String? = null
+    ): RiderEarningsSummary {
+        return supabase.postgrest.rpc(
+            "get_rider_earnings_summary",
+            buildJsonObject {
+                put("p_period", period)
+                if (referenceDate != null) {
+                    put("p_reference_date", referenceDate)
+                } else {
+                    put("p_reference_date", JsonNull)
+                }
+            }
+        ).decodeAs<RiderEarningsSummary>()
     }
 }
