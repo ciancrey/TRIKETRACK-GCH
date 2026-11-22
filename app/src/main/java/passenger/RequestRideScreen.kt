@@ -29,6 +29,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +45,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.CampusPins
+import com.batstate.triketrack.data.RideRepo
+import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
+import kotlinx.coroutines.launch
 import com.batstate.triketrack.ui.theme.GoldDeep
 import com.batstate.triketrack.ui.theme.GoldSoft
 import com.batstate.triketrack.ui.theme.Gray100
@@ -72,7 +77,8 @@ private const val MAX_PASSENGERS = 4
 @Composable
 fun RequestRideScreen(
     onBack: () -> Unit = {},
-    onRequest: (passengers: Int, heavyLoad: Boolean, total: Int) -> Unit = { _, _, _ -> }
+    onRequested: (rideId: String, passengers: Int, heavyLoad: Boolean, total: Int) -> Unit =
+        { _, _, _, _ -> }
 ) {
     // Dark status bar icons sa light screen na ito
     val view = LocalView.current
@@ -86,6 +92,9 @@ fun RequestRideScreen(
     var pax by remember { mutableStateOf(2) }
     var heavy by remember { mutableStateOf(true) }
     var spot by remember { mutableStateOf("Narra St.") }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val total = pax * FARE_PER_PASSENGER
 
     Column(
@@ -204,6 +213,16 @@ fun RequestRideScreen(
             }
 
             Box(Modifier.height(4.dp))
+
+            error?.let { msg ->
+                Text(
+                    text = msg,
+                    color = Danger,
+                    fontFamily = Nunito,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
         }
 
         // CTA
@@ -217,14 +236,42 @@ fun RequestRideScreen(
                     .fillMaxWidth()
                     .height(56.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .background(Teal)
-                    .clickable { onRequest(pax, heavy, total) },
+                    .background(if (loading) Teal.copy(alpha = 0.6f) else Teal)
+                    .clickable(enabled = !loading) {
+                        scope.launch {
+                            loading = true
+                            error = null
+                            try {
+                                val pin = CampusPins.forLabel(spot)
+                                // Dropoff: same campus for MVP (fixed GCH hops)
+                                val ride = RideRepo.requestRide(
+                                    pickupLat = pin.lat,
+                                    pickupLng = pin.lng,
+                                    dropLat = CampusPins.MainGate.lat,
+                                    dropLng = CampusPins.MainGate.lng,
+                                    passengers = pax,
+                                    heavyLoad = heavy,
+                                    tripType = "regular"
+                                )
+                                onRequested(
+                                    ride.id,
+                                    pax,
+                                    heavy,
+                                    ride.total ?: total
+                                )
+                            } catch (e: Exception) {
+                                error = e.message?.take(120) ?: "Hindi ma-request ang ride. Subukan ulit."
+                            } finally {
+                                loading = false
+                            }
+                        }
+                    },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
             ) {
                 Icon(TrikeIcons.Send, null, tint = White, modifier = Modifier.size(20.dp))
                 Text(
-                    text = "Request a ride · ₱$total",
+                    text = if (loading) "Requesting…" else "Request a ride · ₱$total",
                     color = White,
                     fontFamily = PaytoneOne,
                     fontSize = 16.sp

@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.RideRepo
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
@@ -66,14 +68,17 @@ import com.batstate.triketrack.ui.theme.TealSoft
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun FindingRiderScreen(
+    rideId: String,
     passengers: Int,
     heavyLoad: Boolean,
     total: Int,
     onCancel: () -> Unit = {},
-    onFound: () -> Unit = {}
+    onFound: (rideId: String) -> Unit = {},
+    onFailed: (reason: String) -> Unit = {}
 ) {
     // Dark status bar icons sa light screen na ito
     val view = LocalView.current
@@ -85,14 +90,42 @@ fun FindingRiderScreen(
     }
 
     var seconds by remember { mutableStateOf(0) }
+    var statusNote by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    // Timer UI
     LaunchedEffect(Unit) {
         while (true) {
             delay(1000)
             seconds += 1
-            // Pansamantala: pagkatapos ng 8 segundo, may "tumanggap" na rider
-            if (seconds == 8) onFound()
         }
     }
+
+    // Poll ride until accepted / terminal
+    LaunchedEffect(rideId) {
+        try {
+            while (true) {
+                val ride = RideRepo.getRide(rideId)
+                when (ride.status) {
+                    "requested" -> { /* keep waiting */ }
+                    "accepted", "arrived", "picked_up" -> {
+                        onFound(rideId)
+                        return@LaunchedEffect
+                    }
+                    "cancelled", "no_rider", "no_show", "completed" -> {
+                        onFailed(ride.status)
+                        return@LaunchedEffect
+                    }
+                    else -> statusNote = "Status: ${ride.status}"
+                }
+                delay(2_000)
+            }
+        } catch (e: Exception) {
+            statusNote = e.message?.take(80)
+            delay(3_000)
+        }
+    }
+
     val timer = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
 
     val paxText = if (passengers == 1) "1 passenger" else "$passengers passengers"
@@ -186,7 +219,16 @@ fun FindingRiderScreen(
                     .height(56.dp)
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.5.dp, Gray300, RoundedCornerShape(28.dp))
-                    .clickable { onCancel() },
+                    .clickable {
+                        scope.launch {
+                            try {
+                                RideRepo.cancelRide(rideId)
+                            } catch (_: Exception) {
+                                // still leave the screen
+                            }
+                            onCancel()
+                        }
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Text(

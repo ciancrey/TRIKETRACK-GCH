@@ -145,37 +145,44 @@ class MainActivity : ComponentActivity() {
                     composable("request") {
                         RequestRideScreen(
                             onBack = { nav.popBackStack() },
-                            onRequest = { pax, heavy, total ->
-                                nav.navigate("finding/$pax/$heavy/$total")
+                            onRequested = { rideId, pax, heavy, total ->
+                                nav.navigate("finding/$rideId/$pax/$heavy/$total")
                             }
                         )
                     }
                     composable(
-                        route = "finding/{pax}/{heavy}/{total}",
+                        route = "finding/{rideId}/{pax}/{heavy}/{total}",
                         arguments = listOf(
+                            navArgument("rideId") { type = NavType.StringType },
                             navArgument("pax") { type = NavType.IntType },
                             navArgument("heavy") { type = NavType.BoolType },
                             navArgument("total") { type = NavType.IntType }
                         )
                     ) { entry ->
+                        val rideId = entry.arguments?.getString("rideId").orEmpty()
                         val pax = entry.arguments?.getInt("pax") ?: 1
                         val heavy = entry.arguments?.getBoolean("heavy") ?: false
                         val total = entry.arguments?.getInt("total") ?: 15
                         FindingRiderScreen(
+                            rideId = rideId,
                             passengers = pax,
                             heavyLoad = heavy,
                             total = total,
                             onCancel = { nav.popBackStack(Routes.PASSENGER, false) },
-                            onFound = {
-                                nav.navigate("ontheway/$pax/$heavy/$total") {
+                            onFound = { id ->
+                                nav.navigate("ontheway/$id/$pax/$heavy/$total") {
                                     popUpTo("request") { inclusive = true }
                                 }
+                            },
+                            onFailed = {
+                                nav.popBackStack(Routes.PASSENGER, false)
                             }
                         )
                     }
                     composable(
-                        route = "ontheway/{pax}/{heavy}/{total}",
+                        route = "ontheway/{rideId}/{pax}/{heavy}/{total}",
                         arguments = listOf(
+                            navArgument("rideId") { type = NavType.StringType },
                             navArgument("pax") { type = NavType.IntType },
                             navArgument("heavy") { type = NavType.BoolType },
                             navArgument("total") { type = NavType.IntType }
