@@ -18,6 +18,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +37,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.batstate.triketrack.data.supabase
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.Gray300
 import com.batstate.triketrack.ui.theme.Gray500
@@ -43,7 +49,23 @@ import com.batstate.triketrack.ui.theme.TealLight
 import com.batstate.triketrack.ui.theme.TealNight
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import io.github.jan.supabase.postgrest.from
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // ───────────── Nav island ─────────────
@@ -149,7 +171,7 @@ fun PlateTag(text: String) {
     }
 }
 
-// ───────────── Weather ─────────────
+// ───────────── Weather (reads public.weather_cache) ─────────────
 
 enum class Weather { Sun, PartlyCloudy, Rain, Storm }
 
@@ -160,15 +182,35 @@ private data class HourForecast(
     val temp: String
 )
 
+@Serializable
+private data class WeatherCacheRow(
+    val id: String,
+    val payload: JsonObject,
+    @SerialName("fetched_at") val fetchedAt: String? = null
+)
+
 @Composable
 fun WeatherStrip(modifier: Modifier = Modifier) {
-    val hours = listOf(
-        HourForecast("Now", Weather.PartlyCloudy, null, "31°"),
-        HourForecast("1 PM", Weather.Sun, "10%", "32°"),
-        HourForecast("2 PM", Weather.PartlyCloudy, "20%", "32°"),
-        HourForecast("3 PM", Weather.Rain, "60%", "29°"),
-        HourForecast("4 PM", Weather.Storm, "70%", "28°")
-    )
+    var hours by remember { mutableStateOf<List<HourForecast>>(emptyList()) }
+    var locationLabel by remember { mutableStateOf("Batangas City") }
+    var loading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        loading = true
+        val row = runCatching {
+            supabase.from("weather_cache").select {
+                filter { eq("id", "batangas") }
+            }.decodeSingleOrNull<WeatherCacheRow>()
+        }.getOrNull()
+
+        if (row != null) {
+            locationLabel = row.payload["location"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotBlank() } ?: "Batangas City"
+            hours = parseWeatherPayload(row.payload)
+        }
+        loading = false
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -195,44 +237,128 @@ fun WeatherStrip(modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(TrikeIcons.Pin, null, tint = TealLight, modifier = Modifier.size(12.dp))
-                Text("Alangilan", color = TealLight, fontFamily = Nunito, fontSize = 11.sp)
+                Text(locationLabel, color = TealLight, fontFamily = Nunito, fontSize = 11.sp)
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            hours.forEachIndexed { index, h ->
-                val now = index == 0
-                val pillShape = RoundedCornerShape(30.dp)
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(104.dp)
-                        .clip(pillShape)
-                        .background(if (now) Teal else Color.White.copy(alpha = 0.07f))
-                        .then(
-                            if (now) Modifier
-                            else Modifier.border(1.dp, Color.White.copy(alpha = 0.1f), pillShape)
-                        ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
-                ) {
-                    Text(
-                        text = h.label,
-                        color = if (now) White else White.copy(alpha = 0.7f),
-                        fontFamily = Nunito,
-                        fontSize = 11.sp
-                    )
-                    WeatherGlyph(h.weather)
-                    if (h.chance != null) {
-                        Text(h.chance, color = TealLight, fontFamily = Nunito, fontSize = 10.sp)
+
+        if (loading) {
+            Text(
+                text = "Loading forecast…",
+                color = White.copy(alpha = 0.7f),
+                fontFamily = Nunito,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 12.dp)
+            )
+        } else if (hours.isEmpty()) {
+            Text(
+                text = "Forecast unavailable right now.",
+                color = White.copy(alpha = 0.7f),
+                fontFamily = Nunito,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 12.dp)
+            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                hours.take(5).forEachIndexed { index, h ->
+                    val now = index == 0
+                    val pillShape = RoundedCornerShape(30.dp)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(104.dp)
+                            .clip(pillShape)
+                            .background(if (now) Teal else Color.White.copy(alpha = 0.07f))
+                            .then(
+                                if (now) Modifier
+                                else Modifier.border(1.dp, Color.White.copy(alpha = 0.1f), pillShape)
+                            ),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
+                    ) {
+                        Text(
+                            text = h.label,
+                            color = if (now) White else White.copy(alpha = 0.7f),
+                            fontFamily = Nunito,
+                            fontSize = 11.sp
+                        )
+                        WeatherGlyph(h.weather)
+                        if (h.chance != null) {
+                            Text(h.chance, color = TealLight, fontFamily = Nunito, fontSize = 10.sp)
+                        }
+                        Text(h.temp, color = White, fontFamily = PaytoneOne, fontSize = 15.sp)
                     }
-                    Text(h.temp, color = White, fontFamily = PaytoneOne, fontSize = 15.sp)
                 }
             }
         }
     }
+}
+
+private fun parseWeatherPayload(payload: JsonObject): List<HourForecast> {
+    // Format A: Custom {"hours": [{"label":"Now","temp":31,"rain":20,"condition":"partly_cloudy"}]}
+    val customHours = payload["hours"] as? JsonArray
+    if (customHours != null && customHours.isNotEmpty()) {
+        return customHours.take(5).mapIndexed { idx, el ->
+            val obj = el.jsonObject
+            val label = obj["label"]?.jsonPrimitive?.contentOrNull ?: if (idx == 0) "Now" else "+${idx}h"
+            val tempVal = obj["temp"]?.jsonPrimitive?.doubleOrNull?.roundToInt()
+            val rainVal = obj["rain"]?.jsonPrimitive?.intOrNull
+            val cond = obj["condition"]?.jsonPrimitive?.contentOrNull?.lowercase().orEmpty()
+            val weather = when {
+                cond.contains("storm") || cond.contains("thunder") -> Weather.Storm
+                cond.contains("rain") || cond.contains("shower") -> Weather.Rain
+                cond.contains("sun") || cond.contains("clear") -> Weather.Sun
+                else -> Weather.PartlyCloudy
+            }
+            HourForecast(
+                label = label,
+                weather = weather,
+                chance = if (idx == 0 || rainVal == null) null else "$rainVal%",
+                temp = tempVal?.let { "$it°" } ?: "--"
+            )
+        }
+    }
+
+    // Format B: Open-Meteo {"hourly": {"time": [...], "temperature_2m": [...], "precipitation_probability": [...], "weather_code": [...]}}
+    val hourly = payload["hourly"] as? JsonObject ?: return emptyList()
+    val times = hourly["time"]?.jsonArray ?: return emptyList()
+    val temps = hourly["temperature_2m"]?.jsonArray ?: return emptyList()
+    val probs = hourly["precipitation_probability"]?.jsonArray
+    val codes = hourly["weather_code"]?.jsonArray
+
+    val nowLocal = LocalDateTime.now(ZoneId.of("Asia/Manila"))
+    val labelFmt = DateTimeFormatter.ofPattern("h a", Locale.US)
+
+    val startIdx = times.indexOfFirst { el ->
+        val dt = runCatching { LocalDateTime.parse(el.jsonPrimitive.content) }.getOrNull()
+        dt != null && !dt.isBefore(nowLocal.withMinute(0).withSecond(0).withNano(0))
+    }.let { if (it < 0) 0 else it }
+
+    val result = mutableListOf<HourForecast>()
+    for (offset in 0 until 5) {
+        val i = startIdx + offset
+        if (i >= times.size || i >= temps.size) break
+        val dt = runCatching { LocalDateTime.parse(times[i].jsonPrimitive.content) }.getOrNull()
+        val label = if (offset == 0) "Now" else dt?.format(labelFmt) ?: "+${offset}h"
+        val temp = temps[i].jsonPrimitive.doubleOrNull?.roundToInt()?.let { "$it°" } ?: "--"
+        val rain = probs?.getOrNull(i)?.jsonPrimitive?.intOrNull
+        val wmo = codes?.getOrNull(i)?.jsonPrimitive?.intOrNull ?: 2
+        val weather = when (wmo) {
+            0 -> Weather.Sun
+            in 1..3 -> Weather.PartlyCloudy
+            in 95..99 -> Weather.Storm
+            else -> Weather.Rain
+        }
+        result += HourForecast(
+            label = label,
+            weather = weather,
+            chance = if (offset == 0 || rain == null) null else "$rain%",
+            temp = temp
+        )
+    }
+    return result
 }
 
 @Composable

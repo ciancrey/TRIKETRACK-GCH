@@ -5,10 +5,10 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.location.Location
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -43,12 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -58,20 +53,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.ble.TrikeBleBeacon
+import com.batstate.triketrack.ble.TrikeBlePermissions
 import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.MyProfile
 import com.batstate.triketrack.data.ParticipantProfile
 import com.batstate.triketrack.data.RideRepo
 import com.batstate.triketrack.data.RideRow
 import com.batstate.triketrack.data.RiderEarningsSummary
+import com.batstate.triketrack.data.SettingsRepo
 import com.batstate.triketrack.data.UserRepo
+import com.batstate.triketrack.data.UserSettings
 import com.batstate.triketrack.data.supabase
 import com.batstate.triketrack.ui.components.ConnectionBubble
-import com.batstate.triketrack.ui.components.GchMap
-import com.batstate.triketrack.ui.components.MarkerType
+import com.batstate.triketrack.ui.components.MapGeo
 import com.batstate.triketrack.ui.components.NavIsland
 import com.batstate.triketrack.ui.components.NavTab
-import com.batstate.triketrack.ui.components.TrikeMarker
+import com.batstate.triketrack.ui.components.OsmGchMap
+import com.batstate.triketrack.ui.components.OsmPin
 import com.batstate.triketrack.ui.components.WeatherStrip
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
@@ -115,8 +114,11 @@ fun RiderHomeScreen(
     }
 
     var me by remember { mutableStateOf<MyProfile?>(null) }
+    var settings by remember { mutableStateOf(UserSettings()) }
     var onDuty by remember { mutableStateOf(false) }
     var dutyLoading by remember { mutableStateOf(false) }
+    var riderLat by remember { mutableStateOf(CampusPins.Narra.lat) }
+    var riderLng by remember { mutableStateOf(CampusPins.Narra.lng) }
     var bannerMessage by remember { mutableStateOf<String?>(null) }
     var takenMessage by remember { mutableStateOf<String?>(null) }
     var acceptingId by remember { mutableStateOf<String?>(null) }
@@ -124,14 +126,17 @@ fun RiderHomeScreen(
     var pendingRides by remember { mutableStateOf<List<RideRow>>(emptyList()) }
     val declinedIds = remember { mutableStateListOf<String>() }
     val passengerProfiles = remember { mutableStateMapOf<String, ParticipantProfile>() }
+    val pickupLabels = remember { mutableStateMapOf<String, String>() }
 
     suspend fun activateDuty() {
         dutyLoading = true
         bannerMessage = null
         try {
             val loc = getLastLocationOrNull(context)
-            val lat = loc?.latitude ?: CampusPins.MainGate.lat
-            val lng = loc?.longitude ?: CampusPins.MainGate.lng
+            val lat = loc?.latitude ?: riderLat
+            val lng = loc?.longitude ?: riderLng
+            riderLat = lat
+            riderLng = lng
             RideRepo.goOnDuty(lat, lng)
             onDuty = true
         } catch (e: Exception) {
@@ -153,29 +158,39 @@ fun RiderHomeScreen(
         }
     }
 
-    // Load profile, auto-resume any active trip, restore duty state, and fetch today's earnings
+    // Load profile, settings, auto-resume active trip, restore duty state, and fetch today's earnings
     LaunchedEffect(Unit) {
         me = runCatching { UserRepo.me() }.getOrNull()
+        settings = runCatching { SettingsRepo.getSettings() }.getOrElse { UserSettings() }
         val uid = supabase.auth.currentUserOrNull()?.id
         if (uid != null) {
             val activeRide = runCatching { RideRepo.getActiveRiderRide(uid) }.getOrNull()
             if (activeRide != null) {
+                TrikeBleBeacon.stop()
                 onAccept(activeRide.id)
                 return@LaunchedEffect
             }
             val info = runCatching { RideRepo.getRiderInfo(uid) }.getOrNull()
-            if (info != null) onDuty = info.onDuty
+            if (info != null) {
+                onDuty = info.onDuty
+                if (info.lastLat != null && info.lastLng != null) {
+                    riderLat = info.lastLat
+                    riderLng = info.lastLng
+                }
+            }
         }
         todaySummary = runCatching { RideRepo.getRiderEarningsSummary("today") }.getOrNull()
     }
 
-    // Share live GPS every 5 seconds while on duty
-    LaunchedEffect(onDuty) {
-        if (!onDuty) return@LaunchedEffect
-        while (onDuty) {
+    // Share live GPS every 5 seconds while on duty and location sharing is enabled
+    LaunchedEffect(onDuty, settings.shareLiveLocation) {
+        if (!onDuty || !settings.shareLiveLocation) return@LaunchedEffect
+        while (onDuty && settings.shareLiveLocation) {
             if (hasLocationPermission(context)) {
                 val loc = getLastLocationOrNull(context)
                 if (loc != null) {
+                    riderLat = loc.latitude
+                    riderLng = loc.longitude
                     runCatching { RideRepo.updateRiderPosition(loc.latitude, loc.longitude) }
                 }
             }
@@ -183,7 +198,26 @@ fun RiderHomeScreen(
         }
     }
 
-    // Observe real nearby pending requests via Supabase Realtime while on duty
+    // Rotate and broadcast ephemeral BLE beacon while on duty + bleBeaconEnabled
+    LaunchedEffect(onDuty, settings.bleBeaconEnabled) {
+        if (!onDuty || !settings.bleBeaconEnabled) {
+            TrikeBleBeacon.stop()
+            runCatching { SettingsRepo.clearRiderBeacon() }
+            return@LaunchedEffect
+        }
+        if (!TrikeBlePermissions.hasPermissions(context, TrikeBlePermissions.requiredAdvertisePermissions())) {
+            return@LaunchedEffect
+        }
+        while (onDuty && settings.bleBeaconEnabled) {
+            val lease = runCatching { SettingsRepo.rotateRiderBeacon(ttlMinutes = 30) }.getOrNull()
+            if (lease != null) {
+                TrikeBleBeacon.start(context, lease.beaconToken)
+            }
+            delay(25 * 60 * 1000L)
+        }
+    }
+
+    // Observe real nearby pending requests across Batangas City (3 km radius)
     LaunchedEffect(onDuty) {
         if (!onDuty) {
             pendingRides = emptyList()
@@ -191,12 +225,17 @@ fun RiderHomeScreen(
         }
         while (onDuty) {
             try {
-                RideRepo.observePendingRequests(radiusMeters = 1500).collect { list ->
+                RideRepo.observePendingRequests(radiusMeters = 3000).collect { list ->
                     pendingRides = list
-                    list.mapNotNull { it.passengerId }.distinct().forEach { pid ->
-                        if (!passengerProfiles.containsKey(pid)) {
-                            runCatching { RideRepo.getProfile(pid) }
-                                .onSuccess { passengerProfiles[pid] = it }
+                    list.forEach { r ->
+                        r.passengerId?.let { pid ->
+                            if (!passengerProfiles.containsKey(pid)) {
+                                runCatching { RideRepo.getProfile(pid) }
+                                    .onSuccess { passengerProfiles[pid] = it }
+                            }
+                        }
+                        if (!pickupLabels.containsKey(r.id) && r.pickupLat != null && r.pickupLng != null) {
+                            pickupLabels[r.id] = MapGeo.reverseGeocode(context, r.pickupLat, r.pickupLng)
                         }
                     }
                 }
@@ -265,7 +304,11 @@ fun RiderHomeScreen(
                             dutyLoading = true
                             bannerMessage = null
                             runCatching { RideRepo.goOffDuty() }
-                                .onSuccess { onDuty = false }
+                                .onSuccess {
+                                    onDuty = false
+                                    TrikeBleBeacon.stop()
+                                    runCatching { SettingsRepo.clearRiderBeacon() }
+                                }
                                 .onFailure { bannerMessage = RideRepo.cleanError(it, "Could not go off duty.") }
                             dutyLoading = false
                         }
@@ -289,7 +332,7 @@ fun RiderHomeScreen(
 
             if (!onDuty) {
                 SectionHeader("Your area") { Pill("Hidden", Gray100, Gray600) }
-                HiddenMap()
+                HiddenMap(riderLat, riderLng)
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -314,14 +357,26 @@ fun RiderHomeScreen(
                 SectionHeader("Pickup requests near you") {
                     Pill("${visibleRequests.size} new", GoldSoft, GoldDeep)
                 }
-                LiveRequestMap(hasRequest = activeRequest != null, paxCount = activeRequest?.passengers ?: 1)
+                LiveRequestMap(
+                    riderLat = riderLat,
+                    riderLng = riderLng,
+                    requests = visibleRequests
+                )
 
                 if (activeRequest != null) {
                     val passengerName = activeRequest.passengerId?.let { passengerProfiles[it]?.fullName }
                         ?: "Passenger"
+                    val pickupStreet = pickupLabels[activeRequest.id]
+                        ?: CampusPins.labelFor(activeRequest.pickupLat, activeRequest.pickupLng)
+                    val distM = if (activeRequest.pickupLat != null && activeRequest.pickupLng != null) {
+                        MapGeo.distanceMeters(riderLat, riderLng, activeRequest.pickupLat, activeRequest.pickupLng)
+                    } else null
+
                     RequestCard(
                         ride = activeRequest,
                         passengerName = passengerName,
+                        pickupStreet = pickupStreet,
+                        distanceLabel = distM?.let { "${MapGeo.formatDistance(it)} away" },
                         busy = acceptingId == activeRequest.id,
                         onDecline = { declinedIds.add(activeRequest.id) },
                         onAccept = {
@@ -331,6 +386,8 @@ fun RiderHomeScreen(
                                 takenMessage = null
                                 runCatching { RideRepo.acceptRide(activeRequest.id) }
                                     .onSuccess { claimed ->
+                                        TrikeBleBeacon.stop()
+                                        runCatching { SettingsRepo.clearRiderBeacon() }
                                         onAccept(claimed.id)
                                     }
                                     .onFailure {
@@ -346,7 +403,9 @@ fun RiderHomeScreen(
                         otherRequests.forEach { other ->
                             val otherName = other.passengerId?.let { passengerProfiles[it]?.fullName }
                                 ?: "Passenger"
-                            AlsoWaitingRow(ride = other, passengerName = otherName)
+                            val otherStreet = pickupLabels[other.id]
+                                ?: CampusPins.labelFor(other.pickupLat, other.pickupLng)
+                            AlsoWaitingRow(ride = other, passengerName = otherName, pickupStreet = otherStreet)
                         }
                     }
                 } else {
@@ -360,7 +419,7 @@ fun RiderHomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Weather in GCH", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+                Text("Weather", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
                 Text("Batangas City", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
             }
             WeatherStrip()
@@ -598,20 +657,22 @@ private fun TodayTile(value: String, label: String, modifier: Modifier = Modifie
     }
 }
 
-// ───────────── Maps ─────────────
+// ───────────── Real OpenStreetMap Maps ─────────────
 
 @Composable
-private fun HiddenMap() {
-    GchMap(
-        Modifier
+private fun HiddenMap(lat: Double, lng: Double) {
+    OsmGchMap(
+        centerLat = lat,
+        centerLng = lng,
+        zoom = 15.8,
+        interactive = false,
+        modifier = Modifier
             .fillMaxWidth()
-            .height(380.dp)
-    ) { sx ->
-        TrikeMarker(MarkerType.Available, Modifier.offset((108f * sx).dp - 22.dp, 209.dp - 22.dp))
-        TrikeMarker(MarkerType.Available, Modifier.offset((330f * sx).dp - 22.dp, 231.dp - 22.dp))
+            .height(340.dp)
+    ) {
         Box(
             Modifier
-                .matchParentSize()
+                .fillMaxSize()
                 .background(White.copy(alpha = 0.65f))
         )
         Column(
@@ -634,7 +695,7 @@ private fun HiddenMap() {
             }
             Text("You're hidden", color = Ink900, fontFamily = PaytoneOne, fontSize = 17.sp)
             Text(
-                "Tap On duty to appear on the map and get pickup requests.",
+                "Tap On duty to appear on the map and get pickup requests across Batangas City.",
                 color = Gray600,
                 fontFamily = Nunito,
                 fontSize = 13.sp,
@@ -646,77 +707,54 @@ private fun HiddenMap() {
 }
 
 @Composable
-private fun LiveRequestMap(hasRequest: Boolean, paxCount: Int) {
-    GchMap(
-        Modifier
-            .fillMaxWidth()
-            .height(380.dp)
-    ) { sx ->
-        if (hasRequest) {
-            Canvas(Modifier.matchParentSize()) {
-                drawLine(
-                    color = Gold,
-                    start = Offset(150.dp.toPx() * sx, 120.dp.toPx()),
-                    end = Offset(250.dp.toPx() * sx, 120.dp.toPx()),
-                    strokeWidth = 3.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    pathEffect = PathEffect.dashPathEffect(
-                        floatArrayOf(6.dp.toPx(), 6.dp.toPx())
+private fun LiveRequestMap(
+    riderLat: Double,
+    riderLng: Double,
+    requests: List<RideRow>
+) {
+    val pins = buildList {
+        add(
+            OsmPin(
+                lat = riderLat,
+                lng = riderLng,
+                title = "Your location",
+                badge = "ME",
+                fillColor = AndroidColor.parseColor("#111827"),
+                textColor = AndroidColor.parseColor("#F5C451")
+            )
+        )
+        requests.forEach { req ->
+            if (req.pickupLat != null && req.pickupLng != null) {
+                add(
+                    OsmPin(
+                        lat = req.pickupLat,
+                        lng = req.pickupLng,
+                        title = "${req.passengers} pax pickup",
+                        badge = "${req.passengers}",
+                        fillColor = AndroidColor.parseColor("#D4A017"),
+                        textColor = AndroidColor.parseColor("#111827")
                     )
                 )
             }
         }
-
-        // Rider marker
-        Box(
-            modifier = Modifier
-                .offset((259f * sx).dp - 36.dp, 119.dp - 36.dp)
-                .size(72.dp)
-                .background(Gold.copy(alpha = 0.25f), CircleShape)
-        )
-        Box(
-            modifier = Modifier
-                .offset((259f * sx).dp - 22.dp, 119.dp - 22.dp)
-                .size(44.dp)
-                .shadow(6.dp, CircleShape)
-                .background(White, CircleShape)
-                .padding(3.dp)
-                .background(Ink900, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(TrikeIcons.Trike, null, tint = Gold, modifier = Modifier.size(22.dp))
-        }
-
-        if (hasRequest) {
-            NumberPin(paxCount, Modifier.offset((150f * sx).dp - 16.dp, 98.dp - 16.dp))
-        }
     }
-}
 
-@Composable
-private fun NumberPin(number: Int, modifier: Modifier = Modifier) {
-    val pinShape = RoundedCornerShape(
-        topStartPercent = 50,
-        topEndPercent = 50,
-        bottomEndPercent = 50,
-        bottomStartPercent = 0
+    val first = requests.firstOrNull()
+    val route = if (first?.pickupLat != null && first.pickupLng != null) {
+        listOf(riderLat to riderLng, first.pickupLat to first.pickupLng)
+    } else emptyList()
+
+    OsmGchMap(
+        centerLat = riderLat,
+        centerLng = riderLng,
+        zoom = 15.8,
+        pins = pins,
+        route = route,
+        routeColor = AndroidColor.parseColor("#D4A017"),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(340.dp)
     )
-    Box(modifier.size(32.dp), contentAlignment = Alignment.Center) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .rotate(-45f)
-                .background(Gold, pinShape)
-        )
-        Box(
-            modifier = Modifier
-                .size(18.dp)
-                .background(Ink900, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("$number", color = White, fontFamily = PaytoneOne, fontSize = 11.sp)
-        }
-    }
 }
 
 // ───────────── Request cards ─────────────
@@ -725,12 +763,13 @@ private fun NumberPin(number: Int, modifier: Modifier = Modifier) {
 private fun RequestCard(
     ride: RideRow,
     passengerName: String,
+    pickupStreet: String,
+    distanceLabel: String?,
     busy: Boolean,
     onDecline: () -> Unit,
     onAccept: () -> Unit
 ) {
     val shape = RoundedCornerShape(28.dp)
-    val pickupLabel = CampusPins.labelFor(ride.pickupLat, ride.pickupLng)
     val paxLabel = if (ride.passengers == 1) "1 passenger" else "${ride.passengers} passengers"
 
     Column(
@@ -787,7 +826,7 @@ private fun RequestCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(TrikeIcons.Pin, null, tint = Gold, modifier = Modifier.size(14.dp))
-                    Text(pickupLabel, color = Gray300, fontFamily = Nunito, fontSize = 13.sp)
+                    Text(pickupStreet, color = Gray300, fontFamily = Nunito, fontSize = 13.sp)
                 }
             }
             Text("₱${ride.total ?: (ride.passengers * 15)}", color = Gold, fontFamily = PaytoneOne, fontSize = 28.sp)
@@ -798,6 +837,9 @@ private fun RequestCard(
             if (ride.heavyLoad) {
                 DarkChip("Heavy load", TrikeIcons.Package)
             }
+        }
+        if (distanceLabel != null) {
+            DarkChip(distanceLabel, TrikeIcons.Navigation)
         }
 
         Row(
@@ -863,9 +905,8 @@ private fun DarkChip(label: String, icon: ImageVector) {
 }
 
 @Composable
-private fun AlsoWaitingRow(ride: RideRow, passengerName: String) {
+private fun AlsoWaitingRow(ride: RideRow, passengerName: String, pickupStreet: String) {
     val shape = RoundedCornerShape(20.dp)
-    val pickupLabel = CampusPins.labelFor(ride.pickupLat, ride.pickupLng)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -891,7 +932,7 @@ private fun AlsoWaitingRow(ride: RideRow, passengerName: String) {
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(TrikeIcons.Pin, null, tint = GoldDeep, modifier = Modifier.size(14.dp))
-                Text(pickupLabel, color = Gray600, fontFamily = Nunito, fontSize = 12.sp)
+                Text(pickupStreet, color = Gray600, fontFamily = Nunito, fontSize = 12.sp)
             }
         }
         Text("${ride.passengers} pax · ₱${ride.total ?: (ride.passengers * 15)}", color = Gray600, fontFamily = Nunito, fontSize = 13.sp)
@@ -955,7 +996,7 @@ private fun WaitingCard() {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Waiting for requests...", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
             Text(
-                "Stay on duty. You'll get an alert when a student nearby asks for a ride.",
+                "Stay on duty. You'll get an alert when a passenger nearby asks for a ride.",
                 color = Gray600,
                 fontFamily = Nunito,
                 fontSize = 13.sp,

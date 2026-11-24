@@ -21,28 +21,36 @@ import kotlinx.serialization.json.put
 import java.util.UUID
 
 /**
- * Campus pin defaults (GCH / BatState area).
+ * Default Batangas City / GCH Alangilan anchor pins.
  */
 object CampusPins {
     data class Pin(val label: String, val lat: Double, val lng: Double)
 
-    val Narra = Pin("Narra St.", 13.7568, 121.0555)
-    val Dorm3 = Pin("Dorm 3", 13.7572, 121.0562)
-    val MainGate = Pin("Main Gate", 13.7549, 121.0583)
+    val Narra = Pin("GCH Alangilan", 13.7850, 121.0746)
+    val Dorm3 = Pin("BatStateU Alangilan", 13.7842, 121.0742)
+    val MainGate = Pin("SM City Batangas", 13.7563, 121.0695)
 
     fun forLabel(label: String): Pin = when {
-        label.contains("Dorm", ignoreCase = true) -> Dorm3
-        label.contains("Gate", ignoreCase = true) -> MainGate
+        label.contains("Dorm", ignoreCase = true) || label.contains("BatState", ignoreCase = true) -> Dorm3
+        label.contains("Gate", ignoreCase = true) || label.contains("SM", ignoreCase = true) -> MainGate
         else -> Narra
     }
 
     fun labelFor(lat: Double?, lng: Double?): String {
-        if (lat == null || lng == null) return "GCH Pickup"
-        val pins = listOf(Narra, Dorm3, MainGate)
-        return pins.minByOrNull { (it.lat - lat) * (it.lat - lat) + (it.lng - lng) * (it.lng - lng) }?.label
-            ?: "GCH Pickup"
+        if (lat == null || lng == null) return "Batangas City"
+        return String.format("%.4f, %.4f", lat, lng)
     }
 }
+
+@Serializable
+data class FareQuote(
+    @SerialName("distance_meters") val distanceMeters: Int = 0,
+    val base: Int = 15,
+    val surcharge: Int = 0,
+    @SerialName("platform_fee") val platformFee: Int = 2,
+    val total: Int = 15,
+    @SerialName("inside_service_area") val insideServiceArea: Boolean = true
+)
 
 @Serializable
 data class RideRow(
@@ -53,6 +61,7 @@ data class RideRow(
     @SerialName("trip_type") val tripType: String? = null,
     @SerialName("heavy_load") val heavyLoad: Boolean = false,
     val status: String = "requested",
+    @SerialName("distance_meters") val distanceMeters: Int = 0,
     @SerialName("fare_base") val fareBase: Int? = null,
     val surcharge: Int? = null,
     @SerialName("platform_fee") val platformFee: Int? = null,
@@ -126,15 +135,35 @@ data class RiderEarningsSummary(
 
 object RideRepo {
 
-    /**
-     * Strips Supabase SDK debug details (URL:, Headers:, etc.) so only the clean error message shows in UI.
-     */
     fun cleanError(e: Throwable, fallback: String = "Something went wrong."): String {
         val firstLine = e.message
             ?.lineSequence()
             ?.map { it.trim() }
             ?.firstOrNull { it.isNotEmpty() && !it.startsWith("URL:") && !it.startsWith("Headers:") }
         return firstLine?.take(140) ?: fallback
+    }
+
+    suspend fun quoteFare(
+        pickupLat: Double,
+        pickupLng: Double,
+        dropLat: Double,
+        dropLng: Double,
+        passengers: Int,
+        heavyLoad: Boolean,
+        tripType: String = "regular"
+    ): FareQuote {
+        return supabase.postgrest.rpc(
+            "quote_fare",
+            buildJsonObject {
+                put("p_pickup_lng", pickupLng)
+                put("p_pickup_lat", pickupLat)
+                put("p_drop_lng", dropLng)
+                put("p_drop_lat", dropLat)
+                put("p_passengers", passengers)
+                put("p_trip", tripType)
+                put("p_heavy", heavyLoad)
+            }
+        ).decodeAs<FareQuote>()
     }
 
     suspend fun requestRide(
@@ -198,7 +227,7 @@ object RideRepo {
         }
     }
 
-    fun observePendingRequests(radiusMeters: Int = 1500): Flow<List<RideRow>> = flow {
+    fun observePendingRequests(radiusMeters: Int = 3000): Flow<List<RideRow>> = flow {
         val channel = supabase.realtime.channel("pending-rides-${UUID.randomUUID()}")
         try {
             val changes = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
@@ -216,7 +245,7 @@ object RideRepo {
         }
     }
 
-    suspend fun pendingRequestsNearMe(radiusMeters: Int = 1500): List<RideRow> {
+    suspend fun pendingRequestsNearMe(radiusMeters: Int = 3000): List<RideRow> {
         return supabase.postgrest.rpc(
             "pending_requests_near_me",
             buildJsonObject { put("p_radius_m", radiusMeters) }

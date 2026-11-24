@@ -1,6 +1,7 @@
 package com.batstate.triketrack.ui.passenger
 
 import android.app.Activity
+import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,14 +38,17 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.batstate.triketrack.data.CampusPins
+import com.batstate.triketrack.data.FareQuote
 import com.batstate.triketrack.data.RideRepo
+import com.batstate.triketrack.ui.components.MapGeo
 import com.batstate.triketrack.ui.components.OsmGchMap
+import com.batstate.triketrack.ui.components.OsmPin
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
@@ -61,11 +66,11 @@ import com.batstate.triketrack.ui.theme.TealDeep
 import com.batstate.triketrack.ui.theme.TealSoft
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val FARE_PER_PASSENGER = 15
-private const val HEAVY_LOAD_SURCHARGE = 9
 private const val MAX_PASSENGERS = 4
+private enum class PinMode { Pickup, Dropoff }
 
 @Composable
 fun RequestRideScreen(
@@ -73,6 +78,7 @@ fun RequestRideScreen(
     onRequested: (rideId: String, passengers: Int, heavyLoad: Boolean, total: Int) -> Unit =
         { _, _, _, _ -> }
 ) {
+    val context = LocalContext.current
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = (view.context as Activity).window
@@ -81,19 +87,77 @@ fun RequestRideScreen(
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
-    var pax by remember { mutableStateOf(2) }
-    var heavy by remember { mutableStateOf(true) }
-    var spot by remember { mutableStateOf("Narra St.") }
+    var pinMode by remember { mutableStateOf(PinMode.Pickup) }
     var pickupLat by remember { mutableStateOf(CampusPins.Narra.lat) }
     var pickupLng by remember { mutableStateOf(CampusPins.Narra.lng) }
+    var dropLat by remember { mutableStateOf(CampusPins.MainGate.lat) }
+    var dropLng by remember { mutableStateOf(CampusPins.MainGate.lng) }
+
+    var pickupLabel by remember { mutableStateOf("Locating pickup…") }
+    var dropLabel by remember { mutableStateOf("Locating drop-off…") }
     var recenterTick by remember { mutableStateOf(0) }
+
+    var pax by remember { mutableStateOf(1) }
+    var heavy by remember { mutableStateOf(false) }
+    var quote by remember { mutableStateOf<FareQuote?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    val baseFare = pax * FARE_PER_PASSENGER
-    val surcharge = if (heavy) HEAVY_LOAD_SURCHARGE else 0
-    val total = baseFare + surcharge
+    // Reverse-geocode pickup street name (debounced while dragging)
+    LaunchedEffect(pickupLat, pickupLng) {
+        delay(450)
+        pickupLabel = MapGeo.reverseGeocode(context, pickupLat, pickupLng)
+    }
+
+    // Reverse-geocode drop-off street name (debounced while dragging)
+    LaunchedEffect(dropLat, dropLng) {
+        delay(450)
+        dropLabel = MapGeo.reverseGeocode(context, dropLat, dropLng)
+    }
+
+    // Live backend distance-based fare quote via quote_fare() RPC
+    LaunchedEffect(pickupLat, pickupLng, dropLat, dropLng, pax, heavy) {
+        delay(300)
+        quote = runCatching {
+            RideRepo.quoteFare(
+                pickupLat = pickupLat,
+                pickupLng = pickupLng,
+                dropLat = dropLat,
+                dropLng = dropLng,
+                passengers = pax,
+                heavyLoad = heavy,
+                tripType = "regular"
+            )
+        }.getOrNull()
+    }
+
+    val liveDistM = quote?.distanceMeters ?: MapGeo.distanceMeters(pickupLat, pickupLng, dropLat, dropLng)
+    val baseFare = quote?.base ?: (pax * 15)
+    val surcharge = quote?.surcharge ?: if (heavy) 9 else 0
+    val total = quote?.total ?: (baseFare + surcharge)
+
+    val activeCenterLat = if (pinMode == PinMode.Pickup) pickupLat else dropLat
+    val activeCenterLng = if (pinMode == PinMode.Pickup) pickupLng else dropLng
+
+    val pins = listOf(
+        OsmPin(
+            lat = pickupLat,
+            lng = pickupLng,
+            title = "Pickup",
+            badge = "A",
+            fillColor = AndroidColor.parseColor("#0F766E"),
+            textColor = AndroidColor.WHITE
+        ),
+        OsmPin(
+            lat = dropLat,
+            lng = dropLng,
+            title = "Drop-off",
+            badge = "B",
+            fillColor = AndroidColor.parseColor("#111827"),
+            textColor = AndroidColor.parseColor("#F5C451")
+        )
+    )
 
     Column(
         modifier = Modifier
@@ -134,22 +198,52 @@ fun RequestRideScreen(
                 )
             }
 
-            // Real OpenStreetMap draggable pickup pin
+            // Mode toggle: pin Pickup vs pin Drop-off
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ModeChip(
+                    label = "Pin Pickup (A)",
+                    selected = pinMode == PinMode.Pickup,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    pinMode = PinMode.Pickup
+                    recenterTick += 1
+                }
+                ModeChip(
+                    label = "Pin Drop-off (B)",
+                    selected = pinMode == PinMode.Dropoff,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    pinMode = PinMode.Dropoff
+                    recenterTick += 1
+                }
+            }
+
+            // Draggable OpenStreetMap for all of Batangas City
             OsmGchMap(
-                centerLat = pickupLat,
-                centerLng = pickupLng,
-                zoom = 17.5,
+                centerLat = activeCenterLat,
+                centerLng = activeCenterLng,
+                zoom = 16.0,
+                pins = pins,
+                route = listOf(pickupLat to pickupLng, dropLat to dropLng),
+                routeColor = AndroidColor.parseColor("#D4A017"),
                 recenterKey = recenterTick,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp),
+                    .height(230.dp),
                 onCenterChanged = { lat, lng ->
-                    pickupLat = lat
-                    pickupLng = lng
-                    spot = "Pinned spot"
+                    if (pinMode == PinMode.Pickup) {
+                        pickupLat = lat
+                        pickupLng = lng
+                    } else {
+                        dropLat = lat
+                        dropLng = lng
+                    }
                 }
             ) {
-                // Fixed center pin (user drags the map beneath it)
+                // Center crosshair pin
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
@@ -167,7 +261,7 @@ fun RequestRideScreen(
                             .size(28.dp)
                             .shadow(4.dp, pinShape)
                             .rotate(-45f)
-                            .background(Gold, pinShape)
+                            .background(if (pinMode == PinMode.Pickup) Teal else Gold, pinShape)
                     )
                     Box(
                         modifier = Modifier
@@ -175,7 +269,12 @@ fun RequestRideScreen(
                             .background(Ink900, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("$pax", color = White, fontFamily = PaytoneOne, fontSize = 11.sp)
+                        Text(
+                            if (pinMode == PinMode.Pickup) "A" else "B",
+                            color = White,
+                            fontFamily = PaytoneOne,
+                            fontSize = 11.sp
+                        )
                     }
                 }
 
@@ -193,7 +292,8 @@ fun RequestRideScreen(
                 ) {
                     Icon(TrikeIcons.Pin, null, tint = GoldDeep, modifier = Modifier.size(14.dp))
                     Text(
-                        "Drag map to your exact pickup spot",
+                        if (pinMode == PinMode.Pickup) "Drag map to set Pickup"
+                        else "Drag map to set Drop-off",
                         color = Ink900,
                         fontFamily = Nunito,
                         fontSize = 12.sp
@@ -201,17 +301,54 @@ fun RequestRideScreen(
                 }
             }
 
-            PickupCard(
-                spot = spot,
-                coordsText = String.format("%.4f, %.4f", pickupLat, pickupLng),
-                onSpot = { chosen ->
-                    spot = chosen
-                    val pin = CampusPins.forLabel(chosen)
-                    pickupLat = pin.lat
-                    pickupLng = pin.lng
-                    recenterTick += 1
+            // Auto-detected Pickup & Drop-off street names
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(White, RoundedCornerShape(24.dp))
+                    .border(1.dp, Gray200, RoundedCornerShape(24.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            pinMode = PinMode.Pickup
+                            recenterTick += 1
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    IconTile(TrikeIcons.Pin, TealSoft, Teal)
+                    Column(Modifier.weight(1f)) {
+                        Text("Pickup (A)", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                        Text(pickupLabel, color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+                    }
                 }
-            )
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Gray200)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            pinMode = PinMode.Dropoff
+                            recenterTick += 1
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    IconTile(TrikeIcons.Navigation, GoldSoft, GoldDeep)
+                    Column(Modifier.weight(1f)) {
+                        Text("Drop-off (B)", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                        Text(dropLabel, color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+                    }
+                }
+            }
 
             // Passengers + Heavy load
             Column(
@@ -250,9 +387,9 @@ fun RequestRideScreen(
                 ) {
                     IconTile(TrikeIcons.Package, Gray100, Ink900)
                     Column(Modifier.weight(1f)) {
-                        Text("Heavy load (+₱$HEAVY_LOAD_SURCHARGE)", color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
+                        Text("Heavy load (+₱9)", color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
                         Text(
-                            "Bags, laptops or project materials",
+                            "Bags, groceries, or project materials",
                             color = Gray500,
                             fontFamily = Nunito,
                             fontSize = 12.sp
@@ -262,7 +399,12 @@ fun RequestRideScreen(
                 }
             }
 
-            FareCard(pax = pax, surcharge = surcharge, total = total)
+            FareCard(
+                distanceLabel = MapGeo.formatDistance(liveDistM),
+                baseFare = baseFare,
+                surcharge = surcharge,
+                total = total
+            )
 
             error?.let { msg ->
                 Text(
@@ -295,8 +437,8 @@ fun RequestRideScreen(
                                 val ride = RideRepo.requestRide(
                                     pickupLat = pickupLat,
                                     pickupLng = pickupLng,
-                                    dropLat = CampusPins.MainGate.lat,
-                                    dropLng = CampusPins.MainGate.lng,
+                                    dropLat = dropLat,
+                                    dropLng = dropLng,
                                     passengers = pax,
                                     heavyLoad = heavy,
                                     tripType = "regular"
@@ -308,7 +450,7 @@ fun RequestRideScreen(
                                     ride.total ?: total
                                 )
                             } catch (e: Exception) {
-                                error = RideRepo.cleanError(e, "Hindi ma-request ang ride. Subukan ulit.")
+                                error = RideRepo.cleanError(e, "Could not request ride. Please try again.")
                             } finally {
                                 loading = false
                             }
@@ -330,69 +472,31 @@ fun RequestRideScreen(
 }
 
 @Composable
-private fun PickupCard(spot: String, coordsText: String, onSpot: (String) -> Unit) {
-    val shape = RoundedCornerShape(24.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(White, shape)
-            .border(1.dp, Gray200, shape)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+private fun ModeChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(19.dp))
+            .background(if (selected) Ink900 else Gray100)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            IconTile(TrikeIcons.Pin, TealSoft, Teal)
-            Column(Modifier.weight(1f)) {
-                Text("Pickup point", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
-                Text(
-                    text = if (spot == "Pinned spot") "Pinned ($coordsText)" else spot,
-                    color = Ink900,
-                    fontFamily = PaytoneOne,
-                    fontSize = 15.sp
-                )
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RideSpotChip("Narra St.", TrikeIcons.Home, spot == "Narra St.") { onSpot("Narra St.") }
-            RideSpotChip("Dorm 3", TrikeIcons.Pin, spot == "Dorm 3") { onSpot("Dorm 3") }
-            RideSpotChip("Main Gate", TrikeIcons.Pin, spot == "Main Gate") { onSpot("Main Gate") }
-        }
-    }
-}
-
-@Composable
-private fun RideSpotChip(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .height(30.dp)
-            .clip(RoundedCornerShape(15.dp))
-            .background(if (selected) TealSoft else Gray100)
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (selected) TealDeep else Gray600,
-            modifier = Modifier.size(14.dp)
-        )
         Text(
             text = label,
-            color = if (selected) TealDeep else Gray600,
-            fontFamily = Nunito,
-            fontSize = 12.sp
+            color = if (selected) White else Gray600,
+            fontFamily = PaytoneOne,
+            fontSize = 13.sp
         )
     }
 }
 
 @Composable
-private fun FareCard(pax: Int, surcharge: Int, total: Int) {
+private fun FareCard(distanceLabel: String, baseFare: Int, surcharge: Int, total: Int) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -400,7 +504,8 @@ private fun FareCard(pax: Int, surcharge: Int, total: Int) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        FareRow("Fixed GCH fare", "₱$FARE_PER_PASSENGER × $pax")
+        FareRow("Trip distance", distanceLabel)
+        FareRow("Distance fare (base + ₱5/km)", "₱$baseFare")
         if (surcharge > 0) {
             FareRow("Heavy load surcharge", "₱$surcharge")
         }

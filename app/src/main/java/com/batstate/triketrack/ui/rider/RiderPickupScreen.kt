@@ -1,14 +1,18 @@
 package com.batstate.triketrack.ui.rider
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
+import android.location.Location
 import android.net.Uri
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -35,38 +38,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.ParticipantProfile
 import com.batstate.triketrack.data.RideRepo
 import com.batstate.triketrack.data.RideRow
+import com.batstate.triketrack.ui.components.MapGeo
+import com.batstate.triketrack.ui.components.OsmGchMap
+import com.batstate.triketrack.ui.components.OsmPin
 import com.batstate.triketrack.ui.theme.Danger
-import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
 import com.batstate.triketrack.ui.theme.Gray100
 import com.batstate.triketrack.ui.theme.Gray200
 import com.batstate.triketrack.ui.theme.Gray300
 import com.batstate.triketrack.ui.theme.Gray600
 import com.batstate.triketrack.ui.theme.Ink900
-import com.batstate.triketrack.ui.theme.MapBlock
-import com.batstate.triketrack.ui.theme.MapLand
-import com.batstate.triketrack.ui.theme.MapPark
-import com.batstate.triketrack.ui.theme.MapRoad
 import com.batstate.triketrack.ui.theme.Nunito
 import com.batstate.triketrack.ui.theme.PaytoneOne
 import com.batstate.triketrack.ui.theme.Teal
@@ -75,8 +69,20 @@ import com.batstate.triketrack.ui.theme.TealLight
 import com.batstate.triketrack.ui.theme.TealSoft
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import com.google.android.gms.location.LocationServices
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+
+private data class PickupUiCopy(
+    val topTitle: String,
+    val topSub: String,
+    val sheetTitle: String,
+    val sheetSub: String,
+    val primaryLabel: String,
+    val primaryNextStatus: String
+)
 
 @Composable
 fun PickingUpScreen(
@@ -95,9 +101,14 @@ fun PickingUpScreen(
 
     var ride by remember { mutableStateOf<RideRow?>(null) }
     var passenger by remember { mutableStateOf<ParticipantProfile?>(null) }
+    var riderLat by remember { mutableStateOf<Double?>(null) }
+    var riderLng by remember { mutableStateOf<Double?>(null) }
+    var pickupLabel by remember { mutableStateOf("Locating pickup…") }
+    var dropLabel by remember { mutableStateOf("Locating drop-off…") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    // Subscribe to live ride updates via Realtime
     LaunchedEffect(rideId) {
         if (rideId.isBlank()) return@LaunchedEffect
         while (true) {
@@ -122,15 +133,58 @@ fun PickingUpScreen(
         }
     }
 
+    // Keep sharing rider's live GPS every 5 seconds during the active trip
+    LaunchedEffect(rideId) {
+        while (true) {
+            val loc = getPickupLocationOrNull(context)
+            if (loc != null) {
+                riderLat = loc.latitude
+                riderLng = loc.longitude
+                runCatching { RideRepo.updateRiderPosition(loc.latitude, loc.longitude) }
+            }
+            delay(5_000)
+        }
+    }
+
+    // Reverse-geocode real pickup & drop-off streets in Batangas City
+    val pLat = ride?.pickupLat
+    val pLng = ride?.pickupLng
+    LaunchedEffect(pLat, pLng) {
+        if (pLat != null && pLng != null) {
+            pickupLabel = MapGeo.reverseGeocode(context, pLat, pLng)
+        }
+    }
+
+    val dLat = ride?.dropLat
+    val dLng = ride?.dropLng
+    LaunchedEffect(dLat, dLng) {
+        if (dLat != null && dLng != null) {
+            dropLabel = MapGeo.reverseGeocode(context, dLat, dLng)
+        }
+    }
+
     val status = ride?.status ?: "accepted"
     val passengerName = passenger?.fullName ?: "Passenger"
     val passengerFirst = passengerName.trim().split(" ").firstOrNull().orEmpty().ifBlank { "Passenger" }
     val passengerInitials = pickupInitialsOf(passengerName)
     val passengerPhone = passenger?.phone?.takeIf { it.isNotBlank() }
-    val pickupLabel = CampusPins.labelFor(ride?.pickupLat, ride?.pickupLng)
     val paxCount = ride?.passengers ?: 1
     val heavyLoad = ride?.heavyLoad ?: false
     val total = ride?.total ?: (paxCount * 15)
+
+    val mapPickupLat = pLat ?: CampusPins.Narra.lat
+    val mapPickupLng = pLng ?: CampusPins.Narra.lng
+    val mapDropLat = dLat ?: CampusPins.MainGate.lat
+    val mapDropLng = dLng ?: CampusPins.MainGate.lng
+
+    val targetLat = if (status == "picked_up") mapDropLat else mapPickupLat
+    val targetLng = if (status == "picked_up") mapDropLng else mapPickupLng
+    val liveDistM = if (riderLat != null && riderLng != null) {
+        MapGeo.distanceMeters(riderLat!!, riderLng!!, targetLat, targetLng)
+    } else null
+    val distEtaText = liveDistM?.let {
+        "${MapGeo.formatDistance(it)} away · about ${MapGeo.etaMinutes(it)} min"
+    }
 
     val paxText = if (paxCount == 1) "1 passenger" else "$paxCount passengers"
     val tripSummary = buildString {
@@ -139,27 +193,30 @@ fun PickingUpScreen(
         append(" · Cash")
     }
 
-    val (topTitle, sheetTitle, sheetSub, primaryLabel, primaryNextStatus) = when (status) {
-        "arrived" -> listOf(
-            "At pickup · $passengerFirst",
-            "Waiting for $passengerFirst",
-            "Tap below once the passenger is onboard",
-            "I've picked them up",
-            "picked_up"
+    val copy = when (status) {
+        "arrived" -> PickupUiCopy(
+            topTitle = "At pickup · $passengerFirst",
+            topSub = "$pickupLabel · $paxText",
+            sheetTitle = "Waiting for $passengerFirst",
+            sheetSub = "Tap below once the passenger is onboard",
+            primaryLabel = "I've picked them up",
+            primaryNextStatus = "picked_up"
         )
-        "picked_up" -> listOf(
-            "On trip · $passengerFirst",
-            "Drop off at Main Gate",
-            "Collect ₱$total cash upon arrival",
-            "Complete trip",
-            "completed"
+        "picked_up" -> PickupUiCopy(
+            topTitle = "On trip · $passengerFirst",
+            topSub = "To $dropLabel",
+            sheetTitle = "Drop off: $dropLabel",
+            sheetSub = distEtaText ?: "Collect ₱$total cash upon arrival",
+            primaryLabel = "Complete trip",
+            primaryNextStatus = "completed"
         )
-        else -> listOf(
-            "Picking up $passengerFirst",
-            "Head to $pickupLabel",
-            "Tap arrived once you reach the passenger",
-            "I've arrived",
-            "arrived"
+        else -> PickupUiCopy(
+            topTitle = "Picking up $passengerFirst",
+            topSub = "$pickupLabel · $paxText",
+            sheetTitle = "Head to $pickupLabel",
+            sheetSub = distEtaText ?: "Tap arrived once you reach the passenger",
+            primaryLabel = "I've arrived",
+            primaryNextStatus = "arrived"
         )
     }
 
@@ -181,126 +238,70 @@ fun PickingUpScreen(
                     }
                 }
                 .onFailure {
-                    error = it.message?.lineSequence()?.firstOrNull()?.take(120) ?: "Could not update ride status."
+                    error = RideRepo.cleanError(it, "Could not update ride status.")
                 }
             busy = false
         }
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MapLand)
-    ) {
-        val w = maxWidth
-        val h = maxHeight
-
-        // ───── Mapa ─────
-        Canvas(Modifier.fillMaxSize()) {
-            val sx = size.width / 412f
-            val sy = size.height / 917f
-            val u = sx
-
-            var y = 6f
-            while (y * u < size.height) {
-                var x = 6f
-                while (x * u < size.width) {
-                    drawRoundRect(
-                        MapBlock,
-                        Offset(x * u, y * u),
-                        Size(32f * u, 24f * u),
-                        CornerRadius(4f * u)
-                    )
-                    x += 40f
-                }
-                y += 34f
-            }
-
-            drawRoundRect(
-                MapPark,
-                Offset(55f * sx, 241f * sy),
-                Size(135f * sx, 188f * sy),
-                CornerRadius(26f * u)
-            )
-
-            drawLine(MapRoad, Offset(-10f * sx, 205f * sy), Offset(422f * sx, 188f * sy), strokeWidth = 18f * u)
-            drawLine(MapRoad, Offset(-10f * sx, 415f * sy), Offset(422f * sx, 345f * sy), strokeWidth = 22f * u)
-            drawLine(MapRoad, Offset(213f * sx, -10f * sy), Offset(213f * sx, 927f * sy), strokeWidth = 14f * u)
-            drawLine(MapRoad, Offset(389f * sx, 185f * sy), Offset(389f * sx, 927f * sy), strokeWidth = 14f * u)
-
-            val route = Path().apply {
-                moveTo(240f * sx, 192f * sy)
-                lineTo(372f * sx, 192f * sy)
-                quadraticBezierTo(388f * sx, 192f * sy, 388f * sx, 208f * sy)
-                lineTo(388f * sx, 322f * sy)
-            }
-            drawPath(
-                route,
-                TealLight.copy(alpha = 0.45f),
-                style = Stroke(14.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-            drawPath(
-                route,
-                Teal,
-                style = Stroke(6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val pins = buildList {
+        if (riderLat != null && riderLng != null) {
+            add(
+                OsmPin(
+                    lat = riderLat!!,
+                    lng = riderLng!!,
+                    title = "You",
+                    badge = "ME",
+                    fillColor = AndroidColor.parseColor("#111827"),
+                    textColor = AndroidColor.parseColor("#F5C451")
+                )
             )
         }
-
-        Text(
-            text = "Park",
-            color = Gray600,
-            fontFamily = PaytoneOne,
-            fontSize = 11.sp,
-            modifier = Modifier.offset(x = w * (108f / 412f), y = h * (326f / 917f))
-        )
-
-        // Rider pin
-        Box(
-            modifier = Modifier
-                .offset(x = w * (388f / 412f) - 36.dp, y = h * (331f / 917f) - 36.dp)
-                .size(72.dp)
-                .background(Gold.copy(alpha = 0.25f), CircleShape)
-        )
-        MapPin(
-            fill = Ink900, tint = Gold,
-            modifier = Modifier.offset(x = w * (388f / 412f) - 22.dp, y = h * (331f / 917f) - 22.dp)
-        )
-
-        // Passenger pin
-        Box(
-            modifier = Modifier
-                .offset(x = w * (238f / 412f) - 16.dp, y = h * (172f / 917f) - 16.dp)
-                .size(32.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .shadow(
-                        4.dp,
-                        RoundedCornerShape(
-                            topStartPercent = 50, topEndPercent = 50,
-                            bottomEndPercent = 50, bottomStartPercent = 0
-                        )
-                    )
-                    .rotate(-45f)
-                    .background(
-                        Gold,
-                        RoundedCornerShape(
-                            topStartPercent = 50, topEndPercent = 50,
-                            bottomEndPercent = 50, bottomStartPercent = 0
-                        )
-                    )
+        add(
+            OsmPin(
+                lat = mapPickupLat,
+                lng = mapPickupLng,
+                title = "Pickup: $pickupLabel",
+                badge = "A",
+                fillColor = AndroidColor.parseColor("#0F766E"),
+                textColor = AndroidColor.WHITE
             )
-            Box(
-                modifier = Modifier
-                    .size(18.dp)
-                    .background(Ink900, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("$paxCount", color = White, fontFamily = PaytoneOne, fontSize = 11.sp)
-            }
+        )
+        add(
+            OsmPin(
+                lat = mapDropLat,
+                lng = mapDropLng,
+                title = "Drop-off: $dropLabel",
+                badge = "B",
+                fillColor = AndroidColor.parseColor("#D4A017"),
+                textColor = AndroidColor.parseColor("#111827")
+            )
+        )
+    }
+
+    val route = buildList {
+        if (riderLat != null && riderLng != null) {
+            add(riderLat!! to riderLng!!)
         }
+        if (status == "picked_up") {
+            add(mapDropLat to mapDropLng)
+        } else {
+            add(mapPickupLat to mapPickupLng)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Real Batangas City OpenStreetMap
+        OsmGchMap(
+            centerLat = targetLat,
+            centerLng = targetLng,
+            zoom = 16.2,
+            pins = pins,
+            route = route,
+            routeColor = AndroidColor.parseColor("#0F766E"),
+            shape = RectangleShape,
+            modifier = Modifier.fillMaxSize()
+        )
 
         // ───── Live island (top) ─────
         Row(
@@ -324,9 +325,9 @@ fun PickingUpScreen(
                 Icon(TrikeIcons.Users, null, tint = White, modifier = Modifier.size(20.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(topTitle, color = White, fontFamily = PaytoneOne, fontSize = 15.sp)
+                Text(copy.topTitle, color = White, fontFamily = PaytoneOne, fontSize = 15.sp)
                 Text(
-                    "$pickupLabel · $paxText",
+                    copy.topSub,
                     color = Gray300,
                     fontFamily = Nunito,
                     fontSize = 12.sp
@@ -367,8 +368,8 @@ fun PickingUpScreen(
                     Icon(TrikeIcons.Navigation, null, tint = Teal, modifier = Modifier.size(24.dp))
                 }
                 Column {
-                    Text(sheetTitle, color = Ink900, fontFamily = PaytoneOne, fontSize = 18.sp)
-                    Text(sheetSub, color = Gray600, fontFamily = Nunito, fontSize = 14.sp)
+                    Text(copy.sheetTitle, color = Ink900, fontFamily = PaytoneOne, fontSize = 17.sp)
+                    Text(copy.sheetSub, color = Gray600, fontFamily = Nunito, fontSize = 14.sp)
                 }
             }
 
@@ -404,7 +405,12 @@ fun PickingUpScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(TrikeIcons.Pin, null, tint = GoldDeep, modifier = Modifier.size(14.dp))
-                        Text(pickupLabel, color = Gray600, fontFamily = Nunito, fontSize = 13.sp)
+                        Text(
+                            if (status == "picked_up") dropLabel else pickupLabel,
+                            color = Gray600,
+                            fontFamily = Nunito,
+                            fontSize = 13.sp
+                        )
                     }
                 }
                 Box(
@@ -476,13 +482,13 @@ fun PickingUpScreen(
                     .height(56.dp)
                     .clip(RoundedCornerShape(28.dp))
                     .background(if (busy) Teal.copy(alpha = 0.6f) else Teal)
-                    .clickable(enabled = !busy) { triggerTransition(primaryNextStatus) },
+                    .clickable(enabled = !busy) { triggerTransition(copy.primaryNextStatus) },
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
             ) {
                 Icon(TrikeIcons.Check, null, tint = White, modifier = Modifier.size(20.dp))
                 Text(
-                    if (busy) "Updating…" else primaryLabel,
+                    if (busy) "Updating…" else copy.primaryLabel,
                     color = White,
                     fontFamily = PaytoneOne,
                     fontSize = 16.sp
@@ -506,26 +512,24 @@ fun PickingUpScreen(
     }
 }
 
+@SuppressLint("MissingPermission")
+private suspend fun getPickupLocationOrNull(context: Context): Location? {
+    val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+    val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+    if (fine != PackageManager.PERMISSION_GRANTED && coarse != PackageManager.PERMISSION_GRANTED) return null
+    val client = LocationServices.getFusedLocationProviderClient(context)
+    return suspendCancellableCoroutine { cont ->
+        client.lastLocation
+            .addOnSuccessListener { loc -> if (cont.isActive) cont.resume(loc) }
+            .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+    }
+}
+
 private fun pickupInitialsOf(name: String): String {
     val parts = name.trim().split(" ").filter { it.isNotBlank() }
     return when {
         parts.isEmpty() -> "?"
         parts.size == 1 -> parts[0].take(2).uppercase()
         else -> (parts.first().take(1) + parts.last().take(1)).uppercase()
-    }
-}
-
-@Composable
-private fun MapPin(fill: Color, tint: Color, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .size(44.dp)
-            .shadow(6.dp, CircleShape)
-            .background(White, CircleShape)
-            .padding(3.dp)
-            .background(fill, CircleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(TrikeIcons.Trike, null, tint = tint, modifier = Modifier.size(22.dp))
     }
 }

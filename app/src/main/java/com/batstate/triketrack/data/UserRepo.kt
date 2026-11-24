@@ -2,8 +2,12 @@ package com.batstate.triketrack.data
 
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 @Serializable
 private data class ProfileData(
@@ -75,5 +79,39 @@ object UserRepo {
             since = p.createdAt?.take(7).orEmpty(),
             email = user.email.orEmpty()
         )
+    }
+
+    /**
+     * Updates only full_name and phone (enforced by column-level GRANT on public.profiles).
+     */
+    suspend fun updateProfile(fullName: String, phone: String): MyProfile {
+        val uid = supabase.auth.currentUserOrNull()?.id ?: error("Not signed in")
+        val cleanName = fullName.trim()
+        if (cleanName.isBlank()) error("Full name cannot be empty.")
+
+        supabase.from("profiles").update({
+            set("full_name", cleanName)
+            set("phone", phone.trim().ifBlank { null })
+        }) {
+            filter { eq("id", uid) }
+        }
+        return me()
+    }
+
+    /**
+     * Updates a rider's plate number while account verification is still pending.
+     */
+    suspend fun updatePendingPlate(plate: String): MyProfile {
+        val cleanPlate = plate.trim().uppercase()
+        if (cleanPlate.isBlank()) error("Plate number cannot be empty.")
+
+        supabase.postgrest.rpc(
+            "rider_submit_details",
+            buildJsonObject {
+                put("p_plate", cleanPlate)
+                put("p_photo", JsonNull)
+            }
+        )
+        return me()
     }
 }

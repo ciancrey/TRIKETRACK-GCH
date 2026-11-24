@@ -1,7 +1,7 @@
 package com.batstate.triketrack.ui.passenger
 
 import android.app.Activity
-import androidx.compose.foundation.Canvas
+import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,32 +26,34 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.MyProfile
+import com.batstate.triketrack.data.ParticipantProfile
+import com.batstate.triketrack.data.RideRepo
 import com.batstate.triketrack.data.UserRepo
+import com.batstate.triketrack.data.supabase
 import com.batstate.triketrack.ui.components.ConnectionBubble
-import com.batstate.triketrack.ui.components.GchMap
-import com.batstate.triketrack.ui.components.MarkerType
+import com.batstate.triketrack.ui.components.MapGeo
 import com.batstate.triketrack.ui.components.NavIsland
 import com.batstate.triketrack.ui.components.NavTab
+import com.batstate.triketrack.ui.components.OsmGchMap
+import com.batstate.triketrack.ui.components.OsmPin
 import com.batstate.triketrack.ui.components.PlateTag
-import com.batstate.triketrack.ui.components.TrikeMarker
 import com.batstate.triketrack.ui.components.WeatherStrip
 import com.batstate.triketrack.ui.theme.Gold
-import com.batstate.triketrack.ui.theme.GoldDeep
 import com.batstate.triketrack.ui.theme.Gray100
 import com.batstate.triketrack.ui.theme.Gray200
 import com.batstate.triketrack.ui.theme.Gray500
@@ -66,13 +67,36 @@ import com.batstate.triketrack.ui.theme.TealDeep
 import com.batstate.triketrack.ui.theme.TealSoft
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import io.github.jan.supabase.postgrest.from
+import kotlinx.coroutines.delay
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+private data class PublicRiderCard(
+    val id: String,
+    val plate: String = "",
+    @SerialName("body_no") val bodyNo: String? = null,
+    @SerialName("last_lat") val lastLat: Double? = null,
+    @SerialName("last_lng") val lastLng: Double? = null
+)
+
+private data class NearbyTrike(
+    val id: String,
+    val name: String,
+    val initials: String,
+    val plate: String,
+    val lat: Double?,
+    val lng: Double?,
+    val distanceMeters: Int?,
+    val etaLabel: String
+)
 
 @Composable
 fun PassengerHomeScreen(
     onRequestRide: () -> Unit = {},
     onNavigate: (NavTab) -> Unit = {}
 ) {
-    // Dark status bar icons sa light screen na ito
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = (view.context as Activity).window
@@ -81,11 +105,51 @@ fun PassengerHomeScreen(
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
-    // Totoong pangalan ng naka-login na passenger
     var me by remember { mutableStateOf<MyProfile?>(null) }
+    var selectedSpot by remember { mutableStateOf("Narra St.") }
+    var recenterTick by remember { mutableStateOf(0) }
+    var riderCards by remember { mutableStateOf<List<PublicRiderCard>>(emptyList()) }
+    var showAllRiders by remember { mutableStateOf(false) }
+    val riderProfiles = remember { mutableStateMapOf<String, ParticipantProfile>() }
+
     LaunchedEffect(Unit) {
-        me = try { UserRepo.me() } catch (e: Exception) { null }
+        me = runCatching { UserRepo.me() }.getOrNull()
     }
+
+    // Poll public_rider_cards every 10 seconds for live verified on-duty tricycles
+    LaunchedEffect(Unit) {
+        while (true) {
+            val cards = runCatching {
+                supabase.from("public_rider_cards").select().decodeList<PublicRiderCard>()
+            }.getOrDefault(emptyList())
+            riderCards = cards
+            cards.forEach { card ->
+                if (!riderProfiles.containsKey(card.id)) {
+                    runCatching { RideRepo.getProfile(card.id) }
+                        .onSuccess { riderProfiles[card.id] = it }
+                }
+            }
+            delay(10_000)
+        }
+    }
+
+    val activePin = CampusPins.forLabel(selectedSpot)
+    val nearbyTrikes = riderCards.map { card ->
+        val name = riderProfiles[card.id]?.fullName ?: "Trike Rider"
+        val dist = if (card.lastLat != null && card.lastLng != null) {
+            MapGeo.distanceMeters(activePin.lat, activePin.lng, card.lastLat, card.lastLng)
+        } else null
+        NearbyTrike(
+            id = card.id,
+            name = name,
+            initials = homeInitialsOf(name),
+            plate = card.plate.ifBlank { "GCH" },
+            lat = card.lastLat,
+            lng = card.lastLng,
+            distanceMeters = dist,
+            etaLabel = dist?.let { "${MapGeo.etaMinutes(it)} min" } ?: "On duty"
+        )
+    }.sortedBy { it.distanceMeters ?: Int.MAX_VALUE }
 
     Box(
         modifier = Modifier
@@ -104,9 +168,27 @@ fun PassengerHomeScreen(
                 name = me?.firstName ?: "",
                 initials = me?.initials ?: ""
             )
-            PickupCard(onRequestRide)
-            LiveMapSection()
-            NearestTricycles()
+            PickupCard(
+                spot = selectedSpot,
+                onSpotSelect = {
+                    selectedSpot = it
+                    recenterTick += 1
+                },
+                onRequestRide = onRequestRide
+            )
+            LiveMapSection(
+                pickupLat = activePin.lat,
+                pickupLng = activePin.lng,
+                trikes = nearbyTrikes,
+                recenterKey = recenterTick,
+                onLocateClick = { recenterTick += 1 }
+            )
+            NearestTricycles(
+                trikes = if (showAllRiders) nearbyTrikes else nearbyTrikes.take(3),
+                totalCount = nearbyTrikes.size,
+                showingAll = showAllRiders,
+                onToggleAll = { showAllRiders = !showAllRiders }
+            )
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -135,6 +217,15 @@ fun PassengerHomeScreen(
     }
 }
 
+private fun homeInitialsOf(name: String): String {
+    val parts = name.trim().split(" ").filter { it.isNotBlank() }
+    return when {
+        parts.isEmpty() -> "?"
+        parts.size == 1 -> parts[0].take(2).uppercase()
+        else -> (parts.first().take(1) + parts.last().take(1)).uppercase()
+    }
+}
+
 // ───────────── Header ─────────────
 
 @Composable
@@ -157,7 +248,7 @@ private fun HomeHeader(name: String, initials: String) {
                 Text(initials, color = White, fontFamily = PaytoneOne, fontSize = 15.sp)
             }
             Column {
-                Text("Good morning,", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                Text("Welcome back,", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
                 Text(name, color = Ink900, fontFamily = PaytoneOne, fontSize = 18.sp)
             }
         }
@@ -168,13 +259,6 @@ private fun HomeHeader(name: String, initials: String) {
             contentAlignment = Alignment.Center
         ) {
             Icon(TrikeIcons.Bell, "Notifications", tint = Ink900, modifier = Modifier.size(20.dp))
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 10.dp, end = 9.dp)
-                    .size(9.dp)
-                    .background(Gold, CircleShape)
-            )
         }
     }
 }
@@ -182,7 +266,11 @@ private fun HomeHeader(name: String, initials: String) {
 // ───────────── Pickup card ─────────────
 
 @Composable
-private fun PickupCard(onRequestRide: () -> Unit) {
+private fun PickupCard(
+    spot: String,
+    onSpotSelect: (String) -> Unit,
+    onRequestRide: () -> Unit
+) {
     val shape = RoundedCornerShape(24.dp)
     Column(
         modifier = Modifier
@@ -208,22 +296,23 @@ private fun PickupCard(onRequestRide: () -> Unit) {
             }
             Column(Modifier.weight(1f)) {
                 Text("Pickup point", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
-                Text("Narra St., near Dorm 3", color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
+                Text(spot, color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
             }
             Icon(TrikeIcons.ChevronDown, null, tint = Gray500, modifier = Modifier.size(20.dp))
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SpotChip("Narra St.", TrikeIcons.Home, selected = true)
-            SpotChip("Dorm 3", TrikeIcons.Pin)
-            SpotChip("Main Gate", TrikeIcons.Pin)
+            SpotChip("Narra St.", TrikeIcons.Home, selected = spot == "Narra St.") { onSpotSelect("Narra St.") }
+            SpotChip("Dorm 3", TrikeIcons.Pin, selected = spot == "Dorm 3") { onSpotSelect("Dorm 3") }
+            SpotChip("Main Gate", TrikeIcons.Pin, selected = spot == "Main Gate") { onSpotSelect("Main Gate") }
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
-                .background(Teal, RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(28.dp))
+                .background(Teal)
                 .clickable { onRequestRide() },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
@@ -235,11 +324,18 @@ private fun PickupCard(onRequestRide: () -> Unit) {
 }
 
 @Composable
-private fun SpotChip(label: String, icon: ImageVector, selected: Boolean = false) {
+private fun SpotChip(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean = false,
+    onClick: () -> Unit = {}
+) {
     Row(
         modifier = Modifier
             .height(30.dp)
-            .background(if (selected) TealSoft else Gray100, RoundedCornerShape(15.dp))
+            .clip(RoundedCornerShape(15.dp))
+            .background(if (selected) TealSoft else Gray100)
+            .clickable { onClick() }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -262,7 +358,50 @@ private fun SpotChip(label: String, icon: ImageVector, selected: Boolean = false
 // ───────────── Live map ─────────────
 
 @Composable
-private fun LiveMapSection() {
+private fun LiveMapSection(
+    pickupLat: Double,
+    pickupLng: Double,
+    trikes: List<NearbyTrike>,
+    recenterKey: Int,
+    onLocateClick: () -> Unit
+) {
+    val pins = buildList {
+        add(
+            OsmPin(
+                lat = pickupLat,
+                lng = pickupLng,
+                title = "Your pickup",
+                badge = "YOU",
+                fillColor = AndroidColor.parseColor("#0F766E"),
+                textColor = AndroidColor.WHITE
+            )
+        )
+        trikes.forEach { t ->
+            if (t.lat != null && t.lng != null) {
+                add(
+                    OsmPin(
+                        lat = t.lat,
+                        lng = t.lng,
+                        title = "${t.name} (${t.plate})",
+                        badge = t.initials,
+                        fillColor = AndroidColor.parseColor("#111827"),
+                        textColor = AndroidColor.parseColor("#F5C451")
+                    )
+                )
+            }
+        }
+    }
+
+    val nearestWithCoords = trikes.firstOrNull { it.lat != null && it.lng != null }
+    val route = if (nearestWithCoords?.lat != null && nearestWithCoords.lng != null) {
+        listOf(pickupLat to pickupLng, nearestWithCoords.lat to nearestWithCoords.lng)
+    } else emptyList()
+
+    val countLabel = if (trikes.size == 1) "1 tricycle on duty" else "${trikes.size} tricycles on duty"
+    val nearestLabel = nearestWithCoords?.distanceMeters?.let {
+        "Nearest · ${MapGeo.etaMinutes(it)} min away"
+    } ?: "No riders on duty"
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -281,32 +420,23 @@ private fun LiveMapSection() {
             }
         }
 
-        GchMap(Modifier.fillMaxWidth().height(400.dp)) {
-            // Putol-putol na gold na linya papunta sa pinakamalapit na tricycle
-            Canvas(Modifier.matchParentSizeCompat()) {
-                drawLine(
-                    color = Gold,
-                    start = androidx.compose.ui.geometry.Offset(149.dp.toPx(), 123.dp.toPx()),
-                    end = androidx.compose.ui.geometry.Offset(279.dp.toPx(), 117.dp.toPx()),
-                    strokeWidth = 3.dp.toPx(),
-                    cap = StrokeCap.Round,
-                    pathEffect = PathEffect.dashPathEffect(
-                        floatArrayOf(6.dp.toPx(), 6.dp.toPx())
-                    )
-                )
-            }
-
-            TrikeMarker(MarkerType.Available, Modifier.offset(85.dp, 187.dp))
-            TrikeMarker(MarkerType.Available, Modifier.offset(237.dp, 187.dp))
-            TrikeMarker(MarkerType.Available, Modifier.offset(127.dp, 101.dp))
-            TrikeMarker(MarkerType.Available, Modifier.offset(237.dp, 299.dp))
-            TrikeMarker(MarkerType.Full, Modifier.offset(299.dp, 211.dp))
-            TrikeMarker(MarkerType.You, Modifier.offset(257.dp, 95.dp))
-
-            // "5 tricycles on duty"
+        OsmGchMap(
+            centerLat = pickupLat,
+            centerLng = pickupLng,
+            zoom = 16.8,
+            pins = pins,
+            route = route,
+            routeColor = AndroidColor.parseColor("#D4A017"),
+            recenterKey = recenterKey,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(380.dp)
+        ) {
+            // Top-left live count badge
             Row(
                 modifier = Modifier
-                    .offset(11.dp, 11.dp)
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
                     .shadow(6.dp, RoundedCornerShape(15.dp))
                     .background(White, RoundedCornerShape(15.dp))
                     .height(30.dp)
@@ -315,13 +445,14 @@ private fun LiveMapSection() {
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(TrikeIcons.Trike, null, tint = Ink900, modifier = Modifier.size(14.dp))
-                Text("5 tricycles on duty", color = Ink900, fontFamily = Nunito, fontSize = 12.sp)
+                Text(countLabel, color = Ink900, fontFamily = Nunito, fontSize = 12.sp)
             }
 
-            // "Nearest · 2 min away"
+            // Bottom-left nearest ETA badge
             Row(
                 modifier = Modifier
-                    .offset(11.dp, 355.dp)
+                    .align(Alignment.BottomStart)
+                    .padding(12.dp)
                     .background(Ink900, RoundedCornerShape(15.dp))
                     .height(30.dp)
                     .padding(horizontal = 12.dp),
@@ -329,31 +460,36 @@ private fun LiveMapSection() {
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(TrikeIcons.Clock, null, tint = Gold, modifier = Modifier.size(14.dp))
-                Text("Nearest · 2 min away", color = White, fontFamily = Nunito, fontSize = 12.sp)
+                Text(nearestLabel, color = White, fontFamily = Nunito, fontSize = 12.sp)
             }
 
-            // Locate button
+            // Bottom-right recenter button
             Box(
                 modifier = Modifier
-                    .offset(311.dp, 347.dp)
+                    .align(Alignment.BottomEnd)
+                    .padding(12.dp)
                     .size(40.dp)
                     .shadow(8.dp, CircleShape)
-                    .background(White, CircleShape),
+                    .clip(CircleShape)
+                    .background(White)
+                    .clickable { onLocateClick() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(TrikeIcons.Locate, "Locate me", tint = Ink900, modifier = Modifier.size(20.dp))
+                Icon(TrikeIcons.Locate, "Recenter", tint = Ink900, modifier = Modifier.size(20.dp))
             }
         }
     }
 }
 
-// Pantulong para sa Canvas sa loob ng BoxScope
-private fun Modifier.matchParentSizeCompat(): Modifier = this.fillMaxSize()
-
 // ───────────── Nearest tricycles ─────────────
 
 @Composable
-private fun NearestTricycles() {
+private fun NearestTricycles(
+    trikes: List<NearbyTrike>,
+    totalCount: Int,
+    showingAll: Boolean,
+    onToggleAll: () -> Unit
+) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -361,18 +497,34 @@ private fun NearestTricycles() {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text("Nearest tricycles", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
-            Text(
-                "See all",
-                color = Teal,
-                fontFamily = PaytoneOne,
-                fontSize = 13.sp,
-                modifier = Modifier.clickable { }
-            )
+            if (totalCount > 3) {
+                Text(
+                    if (showingAll) "Show less" else "See all",
+                    color = Teal,
+                    fontFamily = PaytoneOne,
+                    fontSize = 13.sp,
+                    modifier = Modifier.clickable { onToggleAll() }
+                )
+            }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            TricycleRow("BM", "Ben Mercado", "4821 KX", "2 min")
-            TricycleRow("JM", "Jun Maranan", "2296 BT", "4 min")
-            TricycleRow("RC", "Rolando Castillo", "7310 MN", "Full", full = true)
+        if (trikes.isEmpty()) {
+            Text(
+                "No verified tricycles are on duty right now.",
+                color = Gray500,
+                fontFamily = Nunito,
+                fontSize = 14.sp
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                trikes.forEach { trike ->
+                    TricycleRow(
+                        initials = trike.initials,
+                        name = trike.name,
+                        plate = trike.plate,
+                        eta = trike.etaLabel
+                    )
+                }
+            }
         }
     }
 }
@@ -382,8 +534,7 @@ private fun TricycleRow(
     initials: String,
     name: String,
     plate: String,
-    eta: String,
-    full: Boolean = false
+    eta: String
 ) {
     val shape = RoundedCornerShape(20.dp)
     Row(
@@ -413,7 +564,7 @@ private fun TricycleRow(
         }
         Text(
             text = eta,
-            color = if (full) GoldDeep else Teal,
+            color = Teal,
             fontFamily = PaytoneOne,
             fontSize = 13.sp
         )

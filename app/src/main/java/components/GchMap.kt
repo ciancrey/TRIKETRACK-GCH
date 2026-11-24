@@ -7,6 +7,7 @@ import android.graphics.Color as AndroidColor
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.location.Geocoder
 import android.location.Location
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -53,15 +54,19 @@ import com.batstate.triketrack.ui.theme.TealDeep
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
 import com.batstate.triketrack.ui.theme.MapLabel as MapLabelColor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -77,6 +82,14 @@ data class OsmPin(
 )
 
 object MapGeo {
+    // Batangas City service area bounds matching public.geofence ('batangas_city_v1')
+    val BatangasCityBounds: BoundingBox = BoundingBox(
+        13.8600, // north
+        121.1700, // east
+        13.6800, // south
+        121.0000 // west
+    )
+
     fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Int {
         val results = FloatArray(1)
         Location.distanceBetween(lat1, lng1, lat2, lng2, results)
@@ -84,22 +97,43 @@ object MapGeo {
     }
 
     fun formatDistance(meters: Int): String =
-        if (meters >= 1000) String.format("%.1f km", meters / 1000.0) else "$meters m"
+        if (meters >= 1000) String.format(Locale.US, "%.1f km", meters / 1000.0) else "$meters m"
 
     fun etaMinutes(meters: Int): Int {
-        // ~18 km/h average campus tricycle speed (~300 m/min)
         return ceil(meters / 300.0).toInt().coerceAtLeast(1)
     }
+
+    /**
+     * Auto-detects the street / barangay label for any coordinate in Batangas City using Android Geocoder.
+     */
+    @Suppress("DEPRECATION")
+    suspend fun reverseGeocode(context: Context, lat: Double, lng: Double): String =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val geocoder = Geocoder(context, Locale.getDefault())
+                val addr = geocoder.getFromLocation(lat, lng, 1)?.firstOrNull()
+                if (addr != null) {
+                    val street = addr.thoroughfare ?: addr.featureName
+                    val barangay = addr.subLocality ?: addr.locality
+                    listOfNotNull(street, barangay)
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString(", ")
+                        .takeIf { it.isNotBlank() }
+                } else null
+            }.getOrNull() ?: String.format(Locale.US, "%.4f, %.4f", lat, lng)
+        }
 }
 
 /**
- * Real OpenStreetMap (osmdroid) map component — free, no API key required.
+ * Real OpenStreetMap (osmdroid) map component scoped to Batangas City — free, no API key required.
  */
 @Composable
 fun OsmGchMap(
-    centerLat: Double = 13.7568,
-    centerLng: Double = 121.0555,
-    zoom: Double = 17.0,
+    centerLat: Double = 13.7850,
+    centerLng: Double = 121.0746,
+    zoom: Double = 16.5,
     pins: List<OsmPin> = emptyList(),
     route: List<Pair<Double, Double>> = emptyList(),
     routeColor: Int = AndroidColor.parseColor("#D4A017"),
@@ -121,6 +155,9 @@ fun OsmGchMap(
         MapView(context).apply {
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(interactive)
+            minZoomLevel = 12.5
+            maxZoomLevel = 19.5
+            setScrollableAreaLimitDouble(MapGeo.BatangasCityBounds)
             controller.setZoom(zoom)
             controller.setCenter(GeoPoint(centerLat, centerLng))
         }
@@ -134,7 +171,6 @@ fun OsmGchMap(
         }
     }
 
-    // Recenter when recenterKey changes (e.g., user tapped a preset campus chip)
     remember(recenterKey) {
         mapView.controller.animateTo(GeoPoint(centerLat, centerLng))
         true
@@ -237,7 +273,7 @@ private fun createPinDrawable(
 }
 
 /**
- * Legacy stylized GCH canvas map (kept for backwards compatibility across screens not yet switched to OsmGchMap).
+ * Legacy stylized GCH canvas map (kept for backwards compatibility).
  */
 @Composable
 fun GchMap(

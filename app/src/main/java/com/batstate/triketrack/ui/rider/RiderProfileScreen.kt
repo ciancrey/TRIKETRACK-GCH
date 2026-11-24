@@ -1,6 +1,8 @@
 package com.batstate.triketrack.ui.rider
 
 import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,8 +22,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,15 +40,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.ble.TrikeBleBeacon
+import com.batstate.triketrack.ble.TrikeBlePermissions
 import com.batstate.triketrack.data.AuthRepo
 import com.batstate.triketrack.data.MyProfile
+import com.batstate.triketrack.data.RideRepo
+import com.batstate.triketrack.data.SettingsRepo
 import com.batstate.triketrack.data.UserRepo
+import com.batstate.triketrack.data.UserSettings
+import com.batstate.triketrack.data.supabase
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.NavIsland
 import com.batstate.triketrack.ui.components.NavTab
@@ -62,10 +74,10 @@ import com.batstate.triketrack.ui.theme.PaytoneOne
 import com.batstate.triketrack.ui.theme.Teal
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import io.github.jan.supabase.auth.auth
 import kotlinx.coroutines.launch
 
 private fun monthLabel(since: String): String {
-    // since = "2026-11"
     val parts = since.split("-")
     if (parts.size < 2) return "-"
     val months = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -79,7 +91,8 @@ fun RiderProfileScreen(
     onEarnings: () -> Unit = {},
     onLogout: () -> Unit = {}
 ) {
-    // Dark status bar icons sa light screen na ito
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = (view.context as Activity).window
@@ -88,15 +101,58 @@ fun RiderProfileScreen(
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
-    var shareLocation by remember { mutableStateOf(true) }
-    var beacon by remember { mutableStateOf(false) }
-    var soundAlerts by remember { mutableStateOf(true) }
-
     var me by remember { mutableStateOf<MyProfile?>(null) }
-    LaunchedEffect(Unit) {
-        me = try { UserRepo.me() } catch (e: Exception) { null }
+    var tripCount by remember { mutableStateOf(0) }
+    var settings by remember { mutableStateOf(UserSettings()) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    // Dialog states
+    var showEditProfile by remember { mutableStateOf(false) }
+    var editName by remember { mutableStateOf("") }
+    var editPhone by remember { mutableStateOf("") }
+    var savingProfile by remember { mutableStateOf(false) }
+
+    var showEditPlate by remember { mutableStateOf(false) }
+    var editPlate by remember { mutableStateOf("") }
+    var savingPlate by remember { mutableStateOf(false) }
+
+    fun openEditProfile() {
+        editName = me?.fullName.orEmpty()
+        editPhone = me?.phone.orEmpty()
+        showEditProfile = true
     }
-    val scope = rememberCoroutineScope()
+
+    fun persistSettings(updated: UserSettings) {
+        settings = updated
+        scope.launch {
+            runCatching { SettingsRepo.saveSettings(updated) }
+                .onFailure { statusMessage = RideRepo.cleanError(it, "Could not save setting.") }
+        }
+    }
+
+    val advertisePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = results.values.all { it }
+        if (granted) {
+            statusMessage = null
+            persistSettings(settings.copy(bleBeaconEnabled = true))
+        } else {
+            statusMessage = "Bluetooth advertise permission is required for the nearby beacon."
+            persistSettings(settings.copy(bleBeaconEnabled = false))
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        me = runCatching { UserRepo.me() }.getOrNull()
+        val uid = supabase.auth.currentUserOrNull()?.id
+        if (uid != null) {
+            tripCount = runCatching {
+                RideRepo.getRiderHistory(uid).count { it.status == "completed" }
+            }.getOrDefault(0)
+        }
+        settings = runCatching { SettingsRepo.getSettings() }.getOrElse { UserSettings() }
+    }
 
     val fullName = me?.fullName ?: ""
     val phone = me?.phone ?: ""
@@ -128,8 +184,9 @@ fun RiderProfileScreen(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .background(Gray100, CircleShape)
-                        .clickable { },
+                        .clip(CircleShape)
+                        .background(Gray100)
+                        .clickable { openEditProfile() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(TrikeIcons.Edit, "Edit profile", tint = Ink900, modifier = Modifier.size(20.dp))
@@ -187,10 +244,21 @@ fun RiderProfileScreen(
                 }
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ProfileTile("0", "Trips", Gold, Modifier.weight(1f))
+                    ProfileTile("$tripCount", "Trips", Gold, Modifier.weight(1f))
                     ProfileTile(bodyNo, "Body no.", White, Modifier.weight(1f))
                     ProfileTile(monthLabel(me?.since ?: ""), "Rider since", White, Modifier.weight(1f))
                 }
+            }
+
+            statusMessage?.let { msg ->
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = msg,
+                    color = Danger,
+                    fontFamily = Nunito,
+                    fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Spacer(Modifier.height(20.dp))
@@ -216,7 +284,10 @@ fun RiderProfileScreen(
                         color = GoldDeep,
                         fontFamily = PaytoneOne,
                         fontSize = 13.sp,
-                        modifier = Modifier.clickable { }
+                        modifier = Modifier.clickable {
+                            editPlate = plate
+                            showEditPlate = true
+                        }
                     )
                 }
                 Row(
@@ -247,10 +318,21 @@ fun RiderProfileScreen(
             // ACCOUNT
             RiderSectionLabel("ACCOUNT")
             RiderMenuCard {
-                RiderNavRow(TrikeIcons.User, "Personal info")
-                RiderNavRow(TrikeIcons.Smartphone, "Mobile number", value = phone)
                 RiderNavRow(
-                    TrikeIcons.Peso, "Earnings",
+                    icon = TrikeIcons.User,
+                    label = "Personal info",
+                    value = fullName.takeIf { it.isNotBlank() },
+                    onClick = { openEditProfile() }
+                )
+                RiderNavRow(
+                    icon = TrikeIcons.Smartphone,
+                    label = "Mobile number",
+                    value = phone.ifBlank { "Not set" },
+                    onClick = { openEditProfile() }
+                )
+                RiderNavRow(
+                    icon = TrikeIcons.Peso,
+                    label = "Earnings",
                     onClick = onEarnings
                 )
             }
@@ -258,9 +340,28 @@ fun RiderProfileScreen(
             // WHILE ON DUTY
             RiderSectionLabel("WHILE ON DUTY")
             RiderMenuCard {
-                RiderToggleRow(TrikeIcons.Navigation, "Share live location", shareLocation) { shareLocation = it }
-                RiderToggleRow(TrikeIcons.Bluetooth, "Nearby alert beacon (Bluetooth)", beacon) { beacon = it }
-                RiderToggleRow(TrikeIcons.Bell, "Request sound alerts", soundAlerts) { soundAlerts = it }
+                RiderToggleRow(TrikeIcons.Navigation, "Share live location", settings.shareLiveLocation) { enabled ->
+                    persistSettings(settings.copy(shareLiveLocation = enabled))
+                }
+                RiderToggleRow(TrikeIcons.Bluetooth, "Nearby alert beacon (Bluetooth)", settings.bleBeaconEnabled) { enabled ->
+                    if (enabled) {
+                        val perms = TrikeBlePermissions.requiredAdvertisePermissions()
+                        if (TrikeBlePermissions.hasPermissions(context, perms)) {
+                            statusMessage = null
+                            persistSettings(settings.copy(bleBeaconEnabled = true))
+                        } else {
+                            advertisePermLauncher.launch(perms)
+                        }
+                    } else {
+                        TrikeBleBeacon.stop()
+                        scope.launch { runCatching { SettingsRepo.clearRiderBeacon() } }
+                        statusMessage = null
+                        persistSettings(settings.copy(bleBeaconEnabled = false))
+                    }
+                }
+                RiderToggleRow(TrikeIcons.Bell, "Request sound alerts", settings.requestSoundAlerts) { enabled ->
+                    persistSettings(settings.copy(requestSoundAlerts = enabled))
+                }
             }
 
             // SUPPORT
@@ -281,7 +382,9 @@ fun RiderProfileScreen(
                     .border(1.5.dp, Gray300, RoundedCornerShape(28.dp))
                     .clickable {
                         scope.launch {
-                            try { AuthRepo.signOut() } catch (e: Exception) { }
+                            TrikeBleBeacon.stop()
+                            runCatching { SettingsRepo.clearRiderBeacon() }
+                            runCatching { AuthRepo.signOut() }
                             onLogout()
                         }
                     },
@@ -294,7 +397,7 @@ fun RiderProfileScreen(
 
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "TrikeTrack GCH · prototype v1.0",
+                text = "TrikeTrack Batangas · v1.0",
                 color = Gray500,
                 fontFamily = Nunito,
                 fontSize = 12.sp,
@@ -315,6 +418,110 @@ fun RiderProfileScreen(
             NavIsland(active = NavTab.Profile, onSelect = onNavigate)
             ConnectionBubble()
         }
+    }
+
+    // ───── Edit Profile Dialog ─────
+    if (showEditProfile) {
+        AlertDialog(
+            onDismissRequest = { if (!savingProfile) showEditProfile = false },
+            title = { Text("Edit profile", fontFamily = PaytoneOne, color = Ink900) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { editName = it },
+                        label = { Text("Full name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editPhone,
+                        onValueChange = { editPhone = it },
+                        label = { Text("Mobile number") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !savingProfile && editName.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            savingProfile = true
+                            statusMessage = null
+                            runCatching { UserRepo.updateProfile(editName, editPhone) }
+                                .onSuccess { updated ->
+                                    me = updated
+                                    showEditProfile = false
+                                }
+                                .onFailure { statusMessage = RideRepo.cleanError(it, "Could not update profile.") }
+                            savingProfile = false
+                        }
+                    }
+                ) {
+                    Text(if (savingProfile) "Saving…" else "Save", color = Teal, fontFamily = PaytoneOne)
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !savingProfile, onClick = { showEditProfile = false }) {
+                    Text("Cancel", color = Gray500)
+                }
+            }
+        )
+    }
+
+    // ───── Edit Tricycle Plate Dialog ─────
+    if (showEditPlate) {
+        AlertDialog(
+            onDismissRequest = { if (!savingPlate) showEditPlate = false },
+            title = { Text("My tricycle", fontFamily = PaytoneOne, color = Ink900) },
+            text = {
+                if (verified) {
+                    Text(
+                        "Your tricycle plate ($plate) and body number ($bodyNo) are verified by an admin and cannot be edited here.",
+                        color = Gray500,
+                        fontFamily = Nunito,
+                        fontSize = 14.sp
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = editPlate,
+                        onValueChange = { editPlate = it },
+                        label = { Text("Plate number") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                if (!verified) {
+                    TextButton(
+                        enabled = !savingPlate && editPlate.isNotBlank(),
+                        onClick = {
+                            scope.launch {
+                                savingPlate = true
+                                statusMessage = null
+                                runCatching { UserRepo.updatePendingPlate(editPlate) }
+                                    .onSuccess { updated ->
+                                        me = updated
+                                        showEditPlate = false
+                                    }
+                                    .onFailure { statusMessage = RideRepo.cleanError(it, "Could not update plate.") }
+                                savingPlate = false
+                            }
+                        }
+                    ) {
+                        Text(if (savingPlate) "Saving…" else "Save", color = Teal, fontFamily = PaytoneOne)
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(enabled = !savingPlate, onClick = { showEditPlate = false }) {
+                    Text(if (verified) "Close" else "Cancel", color = Gray500)
+                }
+            }
+        )
     }
 }
 
