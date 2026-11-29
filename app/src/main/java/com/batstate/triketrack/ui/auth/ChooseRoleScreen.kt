@@ -218,7 +218,7 @@ fun ChooseRoleScreen(onContinue: (String) -> Unit) {
                 text = if (isPassenger)
                     "Find a tricycle near your street or dorm and request a pickup in seconds."
                 else
-                    "Go on duty, share your live location and accept pickup requests from students.",
+                    "Go on duty, share your live location and accept pickup requests from passengers.",
                 color = Gray600,
                 fontFamily = Nunito,
                 fontSize = 14.sp,

@@ -81,6 +81,8 @@ data class OsmPin(
     val textColor: Int = AndroidColor.WHITE
 )
 
+data class GeocodedPlace(val lat: Double, val lng: Double, val label: String)
+
 object MapGeo {
     // Batangas City service area bounds matching public.geofence ('batangas_city_v1')
     val BatangasCityBounds: BoundingBox = BoundingBox(
@@ -102,6 +104,34 @@ object MapGeo {
     fun etaMinutes(meters: Int): Int {
         return ceil(meters / 300.0).toInt().coerceAtLeast(1)
     }
+
+    @Suppress("DEPRECATION")
+    suspend fun geocodeAddress(context: Context, query: String): GeocodedPlace? =
+        withContext(Dispatchers.IO) {
+            val bounds = BatangasCityBounds
+            val address = Geocoder(context, Locale.getDefault())
+                .getFromLocationName(
+                    query.trim(),
+                    5,
+                    bounds.latSouth,
+                    bounds.lonWest,
+                    bounds.latNorth,
+                    bounds.lonEast
+                )
+                ?.firstOrNull { result ->
+                    result.latitude in bounds.latSouth..bounds.latNorth &&
+                            result.longitude in bounds.lonWest..bounds.lonEast
+                }
+                ?: return@withContext null
+
+            GeocodedPlace(
+                lat = address.latitude,
+                lng = address.longitude,
+                label = address.getAddressLine(0)?.takeIf { it.isNotBlank() }
+                    ?: address.featureName?.takeIf { it.isNotBlank() }
+                    ?: query.trim()
+            )
+        }
 
     /**
      * Auto-detects the street / barangay label for any coordinate in Batangas City using Android Geocoder.

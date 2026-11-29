@@ -20,8 +20,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -40,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -66,6 +71,7 @@ import com.batstate.triketrack.ui.theme.TealDeep
 import com.batstate.triketrack.ui.theme.TealSoft
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -95,6 +101,10 @@ fun RequestRideScreen(
 
     var pickupLabel by remember { mutableStateOf("Locating pickup…") }
     var dropLabel by remember { mutableStateOf("Locating drop-off…") }
+    var pickupAddress by remember { mutableStateOf("") }
+    var dropoffAddress by remember { mutableStateOf("") }
+    var searchingAddress by remember { mutableStateOf(false) }
+    var addressError by remember { mutableStateOf<String?>(null) }
     var recenterTick by remember { mutableStateOf(0) }
 
     var pax by remember { mutableStateOf(1) }
@@ -103,6 +113,43 @@ fun RequestRideScreen(
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    val searchAddress = {
+        val target = pinMode
+        val query = (if (target == PinMode.Pickup) pickupAddress else dropoffAddress).trim()
+        val targetLabel = if (target == PinMode.Pickup) "pickup" else "drop-off"
+        if (query.isBlank()) {
+            addressError = "Enter a $targetLabel address or place."
+        } else {
+            scope.launch {
+                searchingAddress = true
+                addressError = null
+                try {
+                    val place = MapGeo.geocodeAddress(context, query)
+                    if (place == null) {
+                        addressError = "No matching $targetLabel location found in Batangas City."
+                    } else {
+                        if (target == PinMode.Pickup) {
+                            pickupLat = place.lat
+                            pickupLng = place.lng
+                            pickupLabel = place.label
+                        } else {
+                            dropLat = place.lat
+                            dropLng = place.lng
+                            dropLabel = place.label
+                        }
+                        pinMode = target
+                        recenterTick += 1
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    addressError = "Address search failed: ${e.message ?: "try again"}"
+                } finally {
+                    searchingAddress = false
+                }
+            }
+        }
+    }
 
     // Reverse-geocode pickup street name (debounced while dragging)
     LaunchedEffect(pickupLat, pickupLng) {
@@ -221,6 +268,42 @@ fun RequestRideScreen(
                 }
             }
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = if (pinMode == PinMode.Pickup) pickupAddress else dropoffAddress,
+                    onValueChange = {
+                        if (pinMode == PinMode.Pickup) {
+                            pickupAddress = it
+                        } else {
+                            dropoffAddress = it
+                        }
+                        addressError = null
+                    },
+                    modifier = Modifier.weight(1f),
+                    enabled = !searchingAddress,
+                    singleLine = true,
+                    label = {
+                        Text(if (pinMode == PinMode.Pickup) "Pickup address (A)" else "Drop-off address (B)")
+                    },
+                    placeholder = { Text("Street or place name") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { searchAddress() })
+                )
+                Button(
+                    onClick = { searchAddress() },
+                    enabled = !searchingAddress
+                ) {
+                    Text(if (searchingAddress) "Searching…" else "Find")
+                }
+            }
+            addressError?.let { message ->
+                Text(message, color = Danger, fontFamily = Nunito, fontSize = 12.sp)
+            }
+
             // Draggable OpenStreetMap for all of Batangas City
             OsmGchMap(
                 centerLat = activeCenterLat,
@@ -292,8 +375,8 @@ fun RequestRideScreen(
                 ) {
                     Icon(TrikeIcons.Pin, null, tint = GoldDeep, modifier = Modifier.size(14.dp))
                     Text(
-                        if (pinMode == PinMode.Pickup) "Drag map to set Pickup"
-                        else "Drag map to set Drop-off",
+                        if (pinMode == PinMode.Pickup) "Drag map or search for Pickup"
+                        else "Drag map or search for Drop-off",
                         color = Ink900,
                         fontFamily = Nunito,
                         fontSize = 12.sp

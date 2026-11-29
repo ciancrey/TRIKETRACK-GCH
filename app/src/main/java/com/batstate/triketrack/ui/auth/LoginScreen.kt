@@ -175,10 +175,10 @@ fun LoginScreen(
         Spacer(Modifier.height(28.dp))
 
         AuthField(
-            label = if (isRider) "Mobile number" else "BatStateU email",
+            label = if (isRider) "Mobile number" else "Email address",
             value = identifier,
             onValueChange = { identifier = it },
-            placeholder = if (isRider) "+63 917 482 1093" else "21-12345@g.batstate-u.edu.ph",
+            placeholder = if (isRider) "+63 917 482 1093" else "name@gmail.com",
             leading = if (isRider) TrikeIcons.Smartphone else TrikeIcons.Mail,
             accent = accent,
             iconAccent = accentText,

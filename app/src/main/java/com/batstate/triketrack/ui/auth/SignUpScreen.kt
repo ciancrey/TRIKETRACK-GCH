@@ -178,7 +178,7 @@ fun SignUpScreen(
             Text(
                 text = if (isRider)
                     "Passengers see your name and plate number when you accept their ride."
-                else "For BatStateU students living in Golden Country Homes.",
+                else "For anyone living in Golden Country Homes.",
                 color = Gray600,
                 fontFamily = Nunito,
                 fontSize = 14.sp,
@@ -202,10 +202,10 @@ fun SignUpScreen(
 
             if (!isRider) {
                 SignUpField(
-                    label = "BatStateU email",
+                    label = "Email address",
                     value = email,
                     onValueChange = { email = it },
-                    placeholder = "21-12345@g.batstate-u.edu.ph",
+                    placeholder = "name@gmail.com",
                     leading = TrikeIcons.Mail,
                     accent = accent,
                     iconAccent = accentText,
