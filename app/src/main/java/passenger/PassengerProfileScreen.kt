@@ -1,5 +1,6 @@
 package com.batstate.triketrack.ui.passenger
 
+import android.Manifest
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,16 +50,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.batstate.triketrack.ble.TrikeBlePermissions
-import com.batstate.triketrack.ble.TrikeBleScanner
+import com.batstate.triketrack.ble.TrikeBleBackgroundService
 import com.batstate.triketrack.data.AuthRepo
 import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.MyProfile
 import com.batstate.triketrack.data.RideRepo
 import com.batstate.triketrack.data.SavedSpot
+import com.batstate.triketrack.data.SavedSpotRepo
 import com.batstate.triketrack.data.SettingsRepo
 import com.batstate.triketrack.data.UserRepo
 import com.batstate.triketrack.data.UserSettings
 import com.batstate.triketrack.data.supabase
+import com.batstate.triketrack.ui.components.MapGeo
+import com.batstate.triketrack.ui.components.OsmGchMap
+import com.batstate.triketrack.ui.components.OsmPin
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.NavIsland
 import com.batstate.triketrack.ui.components.NavTab
@@ -77,6 +83,7 @@ import com.batstate.triketrack.ui.theme.TealSoft
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
 import io.github.jan.supabase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private fun passengerMonthLabel(since: String): String {
@@ -117,12 +124,57 @@ fun PassengerProfileScreen(
     var showSavedSpots by remember { mutableStateOf(false) }
     var newSpotLabel by remember { mutableStateOf("") }
     var newSpotNote by remember { mutableStateOf("") }
+    var newSpotSearch by remember { mutableStateOf("") }
+    var editingSpotId by remember { mutableStateOf<String?>(null) }
+    var selectedSpotLat by remember { mutableStateOf<Double?>(null) }
+    var selectedSpotLng by remember { mutableStateOf<Double?>(null) }
+    var searchingSpotLocation by remember { mutableStateOf(false) }
+    var spotLocationError by remember { mutableStateOf<String?>(null) }
+    var spotMapRecenterTick by remember { mutableStateOf(0) }
     var savingSpot by remember { mutableStateOf(false) }
 
     fun openEditProfile() {
         editName = me?.fullName.orEmpty()
         editPhone = me?.phone.orEmpty()
         showEditProfile = true
+    }
+
+    fun resetSpotEditor() {
+        editingSpotId = null
+        newSpotLabel = ""
+        newSpotNote = ""
+        newSpotSearch = ""
+        selectedSpotLat = null
+        selectedSpotLng = null
+        spotLocationError = null
+    }
+
+    fun searchSpotLocation() {
+        val query = newSpotSearch.trim()
+        if (query.isBlank()) {
+            spotLocationError = "Enter an address or place to search."
+            return
+        }
+        scope.launch {
+            searchingSpotLocation = true
+            spotLocationError = null
+            try {
+                val place = MapGeo.geocodeAddress(context, query)
+                if (place == null) {
+                    spotLocationError = "No matching location found in Batangas City."
+                } else {
+                    selectedSpotLat = place.lat
+                    selectedSpotLng = place.lng
+                    if (newSpotNote.isBlank()) newSpotNote = place.label
+                    spotMapRecenterTick += 1
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                spotLocationError = "Location search failed: ${e.message ?: "try again"}"
+            } finally {
+                searchingSpotLocation = false
+            }
+        }
     }
 
     fun persistSettings(updated: UserSettings) {
@@ -135,23 +187,8 @@ fun PassengerProfileScreen(
 
     fun startNearbyScanner() {
         statusMessage = null
-        val started = TrikeBleScanner.start(
-            context = context,
-            onBeaconDetected = { tokenHex, _ ->
-                scope.launch {
-                    val info = runCatching { SettingsRepo.lookupRiderByBeacon(tokenHex) }.getOrNull()
-                    if (info != null && info.available) {
-                        TrikeBleScanner.notifyNearbyTricycle(context, info.plate, info.bodyNo)
-                    } else if (info == null) {
-                        TrikeBleScanner.notifyNearbyTricycle(context, null, null)
-                    }
-                }
-            },
-            onError = { err -> statusMessage = err }
-        )
-        if (started) {
-            persistSettings(settings.copy(bleNearbyAlert = true))
-        }
+        TrikeBleBackgroundService.startPassengerScanner(context, settings.notificationsEnabled)
+        persistSettings(settings.copy(bleNearbyAlert = true))
     }
 
     val blePermissionLauncher = rememberLauncherForActivityResult(
@@ -161,7 +198,11 @@ fun PassengerProfileScreen(
         if (granted) {
             startNearbyScanner()
         } else {
-            statusMessage = "Bluetooth permission is required for nearby tricycle alerts."
+            statusMessage = if (results[Manifest.permission.POST_NOTIFICATIONS] == false) {
+                "Notification permission is required for nearby tricycle alerts."
+            } else {
+                "Bluetooth permission is required for nearby tricycle alerts."
+            }
             persistSettings(settings.copy(bleNearbyAlert = false))
         }
     }
@@ -174,13 +215,15 @@ fun PassengerProfileScreen(
                 RideRepo.getPassengerHistory(uid).count { it.status == "completed" }
             }.getOrDefault(0)
         }
-        savedSpots = runCatching { SettingsRepo.getSavedSpots() }.getOrDefault(emptyList())
+        savedSpots = runCatching { SavedSpotRepo.getSavedSpots() }.getOrDefault(emptyList())
         settings = runCatching { SettingsRepo.getSettings() }.getOrElse { UserSettings() }
 
-        if (settings.bleNearbyAlert &&
-            TrikeBlePermissions.hasPermissions(context, TrikeBlePermissions.requiredScanPermissions())
-        ) {
-            startNearbyScanner()
+        if (settings.bleNearbyAlert) {
+            if (TrikeBlePermissions.hasPermissions(context, TrikeBlePermissions.requiredNearbyAlertPermissions())) {
+                startNearbyScanner()
+            } else {
+                statusMessage = "Grant Bluetooth and notification permissions to enable nearby alerts."
+            }
         }
     }
 
@@ -302,7 +345,10 @@ fun PassengerProfileScreen(
                     icon = TrikeIcons.Pin,
                     label = "Saved pickup spots",
                     value = defaultSpotLabel,
-                    onClick = { showSavedSpots = true }
+                    onClick = {
+                        resetSpotEditor()
+                        showSavedSpots = true
+                    }
                 )
                 NavRow(
                     icon = TrikeIcons.Smartphone,
@@ -320,20 +366,23 @@ fun PassengerProfileScreen(
                 }
                 ToggleRow(TrikeIcons.Bluetooth, "Tricycle nearby alert", settings.bleNearbyAlert) { enabled ->
                     if (enabled) {
-                        val perms = TrikeBlePermissions.requiredScanPermissions()
+                        val perms = TrikeBlePermissions.requiredNearbyAlertPermissions()
                         if (TrikeBlePermissions.hasPermissions(context, perms)) {
                             startNearbyScanner()
                         } else {
                             blePermissionLauncher.launch(perms)
                         }
                     } else {
-                        TrikeBleScanner.stop()
+                        TrikeBleBackgroundService.stopPassengerScanner(context)
                         statusMessage = null
                         persistSettings(settings.copy(bleNearbyAlert = false))
                     }
                 }
                 ToggleRow(TrikeIcons.Bell, "Notifications", settings.notificationsEnabled) { enabled ->
                     persistSettings(settings.copy(notificationsEnabled = enabled))
+                    if (settings.bleNearbyAlert) {
+                        TrikeBleBackgroundService.startPassengerScanner(context, enabled)
+                    }
                 }
             }
 
@@ -355,7 +404,7 @@ fun PassengerProfileScreen(
                     .border(1.5.dp, Gray300, RoundedCornerShape(28.dp))
                     .clickable {
                         scope.launch {
-                            TrikeBleScanner.stop()
+                            TrikeBleBackgroundService.stopPassengerScanner(context)
                             runCatching { AuthRepo.signOut() }
                             onLogout()
                         }
@@ -449,7 +498,12 @@ fun PassengerProfileScreen(
             onDismissRequest = { if (!savingSpot) showSavedSpots = false },
             title = { Text("Saved pickup spots", fontFamily = PaytoneOne, color = Ink900) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 500.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     if (savedSpots.isEmpty()) {
                         Text("No saved spots yet. Add one below.", color = Gray500, fontFamily = Nunito, fontSize = 13.sp)
                     } else {
@@ -464,23 +518,91 @@ fun PassengerProfileScreen(
                             ) {
                                 Column(Modifier.weight(1f)) {
                                     Text(spot.label, color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+                                    if (spot.isDefault) {
+                                        Text("Default pickup", color = Teal, fontFamily = Nunito, fontSize = 11.sp)
+                                    }
                                     if (!spot.addressNote.isNullOrBlank()) {
                                         Text(spot.addressNote, color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
                                     }
+                                    Text(
+                                        String.format("%.5f, %.5f", spot.lat, spot.lng),
+                                        color = Gray500,
+                                        fontFamily = Nunito,
+                                        fontSize = 11.sp
+                                    )
                                 }
-                                Text(
-                                    "Remove",
-                                    color = Danger,
-                                    fontFamily = Nunito,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.clickable {
-                                        scope.launch {
-                                            runCatching { SettingsRepo.deleteSavedSpot(spot.id) }
-                                            savedSpots = runCatching { SettingsRepo.getSavedSpots() }.getOrDefault(emptyList())
+                                Column(horizontalAlignment = Alignment.End) {
+                                    if (!spot.isDefault) {
+                                        TextButton(
+                                            enabled = !savingSpot,
+                                            onClick = {
+                                                scope.launch {
+                                                    savingSpot = true
+                                                    spotLocationError = null
+                                                    try {
+                                                        SavedSpotRepo.setDefaultSavedSpot(spot.id)
+                                                        savedSpots = SavedSpotRepo.getSavedSpots()
+                                                    } catch (e: Exception) {
+                                                        if (e is CancellationException) throw e
+                                                        spotLocationError = RideRepo.cleanError(
+                                                            e,
+                                                            "Could not change the default pickup."
+                                                        )
+                                                    } finally {
+                                                        savingSpot = false
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Text("Make default", color = Teal, fontSize = 11.sp)
                                         }
                                     }
-                                )
+                                    TextButton(
+                                        enabled = !savingSpot,
+                                        onClick = {
+                                            editingSpotId = spot.id
+                                            newSpotLabel = spot.label
+                                            newSpotNote = spot.addressNote.orEmpty()
+                                            newSpotSearch = spot.addressNote.orEmpty()
+                                            selectedSpotLat = spot.lat
+                                            selectedSpotLng = spot.lng
+                                            spotLocationError = null
+                                            spotMapRecenterTick += 1
+                                        }
+                                    ) {
+                                        Text("Edit", color = Teal, fontSize = 11.sp)
+                                    }
+                                    TextButton(
+                                        enabled = !savingSpot,
+                                        onClick = {
+                                            scope.launch {
+                                                savingSpot = true
+                                                spotLocationError = null
+                                                try {
+                                                    val nextDefault = if (spot.isDefault) {
+                                                        savedSpots.firstOrNull { it.id != spot.id }
+                                                    } else null
+                                                    if (nextDefault != null) {
+                                                        SavedSpotRepo.setDefaultSavedSpot(nextDefault.id)
+                                                    }
+                                                    SavedSpotRepo.deleteSavedSpot(spot.id)
+                                                    savedSpots = SavedSpotRepo.getSavedSpots()
+                                                    if (editingSpotId == spot.id) resetSpotEditor()
+                                                } catch (e: Exception) {
+                                                    if (e is CancellationException) throw e
+                                                    spotLocationError = RideRepo.cleanError(
+                                                        e,
+                                                        "Could not remove saved spot."
+                                                    )
+                                                } finally {
+                                                    savingSpot = false
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Text("Remove", color = Danger, fontSize = 11.sp)
+                                    }
+                                }
                             }
                         }
                     }
@@ -488,10 +610,32 @@ fun PassengerProfileScreen(
                     OutlinedTextField(
                         value = newSpotLabel,
                         onValueChange = { newSpotLabel = it },
-                        label = { Text("New spot name (e.g. Home, Dorm)") },
+                        label = { Text(if (editingSpotId == null) "New spot name (e.g. Home, Dorm)" else "Spot name") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newSpotSearch,
+                            onValueChange = {
+                                newSpotSearch = it
+                                spotLocationError = null
+                            },
+                            label = { Text("Search pickup location") },
+                            singleLine = true,
+                            enabled = !searchingSpotLocation,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            enabled = !searchingSpotLocation,
+                            onClick = { searchSpotLocation() }
+                        ) {
+                            Text(if (searchingSpotLocation) "Searching…" else "Find", color = Teal)
+                        }
+                    }
                     OutlinedTextField(
                         value = newSpotNote,
                         onValueChange = { newSpotNote = it },
@@ -499,35 +643,106 @@ fun PassengerProfileScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Text(
+                        "Search for an address or drag the map to set the pin.",
+                        color = Gray500,
+                        fontFamily = Nunito,
+                        fontSize = 12.sp
+                    )
+                    val previewLat = selectedSpotLat ?: CampusPins.Narra.lat
+                    val previewLng = selectedSpotLng ?: CampusPins.Narra.lng
+                    OsmGchMap(
+                        centerLat = previewLat,
+                        centerLng = previewLng,
+                        zoom = 16.0,
+                        pins = if (selectedSpotLat != null && selectedSpotLng != null) {
+                            listOf(
+                                OsmPin(
+                                    lat = previewLat,
+                                    lng = previewLng,
+                                    title = "Saved pickup",
+                                    badge = "A"
+                                )
+                            )
+                        } else emptyList(),
+                        recenterKey = spotMapRecenterTick,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp),
+                        onCenterChanged = { lat, lng ->
+                            selectedSpotLat = lat
+                            selectedSpotLng = lng
+                            spotLocationError = null
+                        }
+                    )
+                    if (selectedSpotLat == null || selectedSpotLng == null) {
+                        Text(
+                            "Choose a location before saving.",
+                            color = Danger,
+                            fontFamily = Nunito,
+                            fontSize = 12.sp
+                        )
+                    }
+                    spotLocationError?.let {
+                        Text(it, color = Danger, fontFamily = Nunito, fontSize = 12.sp)
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !savingSpot && newSpotLabel.isNotBlank(),
+                    enabled = !savingSpot &&
+                        !searchingSpotLocation &&
+                        newSpotLabel.isNotBlank() &&
+                        selectedSpotLat != null &&
+                        selectedSpotLng != null,
                     onClick = {
                         scope.launch {
                             savingSpot = true
-                            statusMessage = null
-                            runCatching {
-                                SettingsRepo.addSavedSpot(
-                                    label = newSpotLabel,
-                                    addressNote = newSpotNote.ifBlank { null },
-                                    lat = CampusPins.Narra.lat,
-                                    lng = CampusPins.Narra.lng,
-                                    isDefault = savedSpots.isEmpty()
+                            spotLocationError = null
+                            try {
+                                val lat = checkNotNull(selectedSpotLat)
+                                val lng = checkNotNull(selectedSpotLng)
+                                val spotId = editingSpotId
+                                if (spotId == null) {
+                                    SavedSpotRepo.addSavedSpot(
+                                        label = newSpotLabel,
+                                        addressNote = newSpotNote.ifBlank { null },
+                                        lat = lat,
+                                        lng = lng,
+                                        isDefault = savedSpots.none { it.isDefault }
+                                    )
+                                } else {
+                                    SavedSpotRepo.updateSavedSpot(
+                                        spotId = spotId,
+                                        label = newSpotLabel,
+                                        addressNote = newSpotNote.ifBlank { null },
+                                        lat = lat,
+                                        lng = lng
+                                    )
+                                }
+                                savedSpots = SavedSpotRepo.getSavedSpots()
+                                resetSpotEditor()
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                spotLocationError = RideRepo.cleanError(
+                                    e,
+                                    "Could not save pickup spot."
                                 )
-                            }.onSuccess {
-                                newSpotLabel = ""
-                                newSpotNote = ""
-                                savedSpots = runCatching { SettingsRepo.getSavedSpots() }.getOrDefault(emptyList())
-                            }.onFailure {
-                                statusMessage = RideRepo.cleanError(it, "Could not add saved spot.")
+                            } finally {
+                                savingSpot = false
                             }
-                            savingSpot = false
                         }
                     }
                 ) {
-                    Text(if (savingSpot) "Adding…" else "Add spot", color = Teal, fontFamily = PaytoneOne)
+                    Text(
+                        when {
+                            savingSpot -> "Saving…"
+                            editingSpotId != null -> "Save changes"
+                            else -> "Add spot"
+                        },
+                        color = Teal,
+                        fontFamily = PaytoneOne
+                    )
                 }
             },
             dismissButton = {

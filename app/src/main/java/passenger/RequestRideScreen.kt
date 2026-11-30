@@ -80,6 +80,10 @@ private enum class PinMode { Pickup, Dropoff }
 
 @Composable
 fun RequestRideScreen(
+    initialPickupLat: Double,
+    initialPickupLng: Double,
+    initialPickupLabel: String,
+    initialPickupNote: String?,
     onBack: () -> Unit = {},
     onRequested: (rideId: String, passengers: Int, heavyLoad: Boolean, total: Int) -> Unit =
         { _, _, _, _ -> }
@@ -94,14 +98,14 @@ fun RequestRideScreen(
     }
 
     var pinMode by remember { mutableStateOf(PinMode.Pickup) }
-    var pickupLat by remember { mutableStateOf(CampusPins.Narra.lat) }
-    var pickupLng by remember { mutableStateOf(CampusPins.Narra.lng) }
+    var pickupLat by remember { mutableStateOf(initialPickupLat) }
+    var pickupLng by remember { mutableStateOf(initialPickupLng) }
     var dropLat by remember { mutableStateOf(CampusPins.MainGate.lat) }
     var dropLng by remember { mutableStateOf(CampusPins.MainGate.lng) }
 
-    var pickupLabel by remember { mutableStateOf("Locating pickup…") }
+    var pickupLabel by remember { mutableStateOf(initialPickupLabel) }
     var dropLabel by remember { mutableStateOf("Locating drop-off…") }
-    var pickupAddress by remember { mutableStateOf("") }
+    var pickupAddress by remember { mutableStateOf(initialPickupNote.orEmpty()) }
     var dropoffAddress by remember { mutableStateOf("") }
     var searchingAddress by remember { mutableStateOf(false) }
     var addressError by remember { mutableStateOf<String?>(null) }

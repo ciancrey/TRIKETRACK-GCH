@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -43,8 +45,13 @@ import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.MyProfile
 import com.batstate.triketrack.data.ParticipantProfile
 import com.batstate.triketrack.data.RideRepo
+import com.batstate.triketrack.data.SavedSpot
+import com.batstate.triketrack.data.SavedSpotRepo
+import com.batstate.triketrack.data.SettingsRepo
 import com.batstate.triketrack.data.UserRepo
 import com.batstate.triketrack.data.supabase
+import com.batstate.triketrack.ble.TrikeBleBackgroundService
+import com.batstate.triketrack.ble.TrikeBlePermissions
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.MapGeo
 import com.batstate.triketrack.ui.components.NavIsland
@@ -69,6 +76,7 @@ import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
 import io.github.jan.supabase.postgrest.from
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -94,9 +102,10 @@ private data class NearbyTrike(
 
 @Composable
 fun PassengerHomeScreen(
-    onRequestRide: () -> Unit = {},
+    onRequestRide: (SavedSpot) -> Unit = {},
     onNavigate: (NavTab) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = (view.context as Activity).window
@@ -106,7 +115,10 @@ fun PassengerHomeScreen(
     }
 
     var me by remember { mutableStateOf<MyProfile?>(null) }
-    var selectedSpot by remember { mutableStateOf("Narra St.") }
+    var savedSpots by remember { mutableStateOf<List<SavedSpot>>(emptyList()) }
+    var selectedSpot by remember { mutableStateOf<SavedSpot?>(null) }
+    var loadingSavedSpots by remember { mutableStateOf(true) }
+    var savedSpotsError by remember { mutableStateOf<String?>(null) }
     var recenterTick by remember { mutableStateOf(0) }
     var riderCards by remember { mutableStateOf<List<PublicRiderCard>>(emptyList()) }
     var showAllRiders by remember { mutableStateOf(false) }
@@ -114,6 +126,27 @@ fun PassengerHomeScreen(
 
     LaunchedEffect(Unit) {
         me = runCatching { UserRepo.me() }.getOrNull()
+    }
+
+    LaunchedEffect(Unit) {
+        val settings = SettingsRepo.getSettings()
+        if (settings.bleNearbyAlert &&
+            TrikeBlePermissions.hasPermissions(context, TrikeBlePermissions.requiredNearbyAlertPermissions())
+        ) {
+            TrikeBleBackgroundService.startPassengerScanner(context, settings.notificationsEnabled)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        try {
+            savedSpots = SavedSpotRepo.getSavedSpots()
+            selectedSpot = savedSpots.firstOrNull { it.isDefault } ?: savedSpots.firstOrNull()
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            savedSpotsError = RideRepo.cleanError(e, "Could not load saved pickup spots.")
+        } finally {
+            loadingSavedSpots = false
+        }
     }
 
     // Poll public_rider_cards every 10 seconds for live verified on-duty tricycles
@@ -133,11 +166,12 @@ fun PassengerHomeScreen(
         }
     }
 
-    val activePin = CampusPins.forLabel(selectedSpot)
+    val activePickupLat = selectedSpot?.lat ?: CampusPins.Narra.lat
+    val activePickupLng = selectedSpot?.lng ?: CampusPins.Narra.lng
     val nearbyTrikes = riderCards.map { card ->
         val name = riderProfiles[card.id]?.fullName ?: "Trike Rider"
         val dist = if (card.lastLat != null && card.lastLng != null) {
-            MapGeo.distanceMeters(activePin.lat, activePin.lng, card.lastLat, card.lastLng)
+            MapGeo.distanceMeters(activePickupLat, activePickupLng, card.lastLat, card.lastLng)
         } else null
         NearbyTrike(
             id = card.id,
@@ -170,15 +204,18 @@ fun PassengerHomeScreen(
             )
             PickupCard(
                 spot = selectedSpot,
+                savedSpots = savedSpots,
+                loading = loadingSavedSpots,
+                error = savedSpotsError,
                 onSpotSelect = {
                     selectedSpot = it
                     recenterTick += 1
                 },
-                onRequestRide = onRequestRide
+                onRequestRide = { selectedSpot?.let(onRequestRide) }
             )
             LiveMapSection(
-                pickupLat = activePin.lat,
-                pickupLng = activePin.lng,
+                pickupLat = activePickupLat,
+                pickupLng = activePickupLng,
                 trikes = nearbyTrikes,
                 recenterKey = recenterTick,
                 onLocateClick = { recenterTick += 1 }
@@ -267,8 +304,11 @@ private fun HomeHeader(name: String, initials: String) {
 
 @Composable
 private fun PickupCard(
-    spot: String,
-    onSpotSelect: (String) -> Unit,
+    spot: SavedSpot?,
+    savedSpots: List<SavedSpot>,
+    loading: Boolean,
+    error: String?,
+    onSpotSelect: (SavedSpot) -> Unit,
     onRequestRide: () -> Unit
 ) {
     val shape = RoundedCornerShape(24.dp)
@@ -296,15 +336,41 @@ private fun PickupCard(
             }
             Column(Modifier.weight(1f)) {
                 Text("Pickup point", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
-                Text(spot, color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
+                Text(
+                    spot?.label ?: if (loading) "Loading saved spots…" else "No saved pickup spot",
+                    color = Ink900,
+                    fontFamily = PaytoneOne,
+                    fontSize = 15.sp
+                )
+                spot?.addressNote?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                }
             }
             Icon(TrikeIcons.ChevronDown, null, tint = Gray500, modifier = Modifier.size(20.dp))
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SpotChip("Narra St.", TrikeIcons.Home, selected = spot == "Narra St.") { onSpotSelect("Narra St.") }
-            SpotChip("Dorm 3", TrikeIcons.Pin, selected = spot == "Dorm 3") { onSpotSelect("Dorm 3") }
-            SpotChip("Main Gate", TrikeIcons.Pin, selected = spot == "Main Gate") { onSpotSelect("Main Gate") }
+        if (savedSpots.isNotEmpty()) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                savedSpots.forEach { savedSpot ->
+                    SpotChip(
+                        label = savedSpot.label,
+                        icon = if (savedSpot.isDefault) TrikeIcons.Home else TrikeIcons.Pin,
+                        selected = spot?.id == savedSpot.id
+                    ) { onSpotSelect(savedSpot) }
+                }
+            }
+        } else if (error != null) {
+            Text(error, color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+        } else if (!loading) {
+            Text(
+                "Add a pickup spot from your Profile to request a ride.",
+                color = Gray500,
+                fontFamily = Nunito,
+                fontSize = 12.sp
+            )
         }
 
         Row(
@@ -312,8 +378,8 @@ private fun PickupCard(
                 .fillMaxWidth()
                 .height(56.dp)
                 .clip(RoundedCornerShape(28.dp))
-                .background(Teal)
-                .clickable { onRequestRide() },
+                .background(if (spot != null) Teal else Gray200)
+                .clickable(enabled = spot != null) { onRequestRide() },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
         ) {

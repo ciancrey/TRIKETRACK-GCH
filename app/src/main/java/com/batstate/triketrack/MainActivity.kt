@@ -1,5 +1,6 @@
 package com.batstate.triketrack
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -125,7 +126,14 @@ class MainActivity : ComponentActivity() {
                     // ───── Passenger ─────
                     composable(Routes.PASSENGER) {
                         PassengerHomeScreen(
-                            onRequestRide = { nav.navigate("request") },
+                            onRequestRide = { spot ->
+                                nav.navigate(
+                                    "request?pickupLat=${spot.lat}" +
+                                        "&pickupLng=${spot.lng}" +
+                                        "&pickupLabel=${Uri.encode(spot.label)}" +
+                                        "&pickupNote=${Uri.encode(spot.addressNote.orEmpty())}"
+                                )
+                            },
                             onNavigate = goTab
                         )
                     }
@@ -142,8 +150,28 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
-                    composable("request") {
+                    composable(
+                        route = "request?pickupLat={pickupLat}&pickupLng={pickupLng}&pickupLabel={pickupLabel}&pickupNote={pickupNote}",
+                        arguments = listOf(
+                            navArgument("pickupLat") { type = NavType.StringType },
+                            navArgument("pickupLng") { type = NavType.StringType },
+                            navArgument("pickupLabel") { type = NavType.StringType },
+                            navArgument("pickupNote") { type = NavType.StringType }
+                        )
+                    ) { entry ->
+                        val pickupLat = checkNotNull(
+                            entry.arguments?.getString("pickupLat")?.toDoubleOrNull()
+                        )
+                        val pickupLng = checkNotNull(
+                            entry.arguments?.getString("pickupLng")?.toDoubleOrNull()
+                        )
+                        val pickupLabel = checkNotNull(entry.arguments?.getString("pickupLabel"))
+                        val pickupNote = entry.arguments?.getString("pickupNote")
                         RequestRideScreen(
+                            initialPickupLat = pickupLat,
+                            initialPickupLng = pickupLng,
+                            initialPickupLabel = pickupLabel,
+                            initialPickupNote = pickupNote,
                             onBack = { nav.popBackStack() },
                             onRequested = { rideId, pax, heavy, total ->
                                 nav.navigate("finding/$rideId/$pax/$heavy/$total")

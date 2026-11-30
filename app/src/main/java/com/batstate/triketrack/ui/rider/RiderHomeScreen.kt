@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.location.Location
+import android.media.RingtoneManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -53,7 +54,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
-import com.batstate.triketrack.ble.TrikeBleBeacon
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import com.batstate.triketrack.ble.TrikeBleBackgroundService
 import com.batstate.triketrack.ble.TrikeBlePermissions
 import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.MyProfile
@@ -124,6 +127,7 @@ fun RiderHomeScreen(
     var acceptingId by remember { mutableStateOf<String?>(null) }
     var todaySummary by remember { mutableStateOf<RiderEarningsSummary?>(null) }
     var pendingRides by remember { mutableStateOf<List<RideRow>>(emptyList()) }
+    val pendingRequestTracker = remember { PendingRequestTracker() }
     val declinedIds = remember { mutableStateListOf<String>() }
     val passengerProfiles = remember { mutableStateMapOf<String, ParticipantProfile>() }
     val pickupLabels = remember { mutableStateMapOf<String, String>() }
@@ -166,7 +170,7 @@ fun RiderHomeScreen(
         if (uid != null) {
             val activeRide = runCatching { RideRepo.getActiveRiderRide(uid) }.getOrNull()
             if (activeRide != null) {
-                TrikeBleBeacon.stop()
+                TrikeBleBackgroundService.stopRiderBeacon(context)
                 onAccept(activeRide.id)
                 return@LaunchedEffect
             }
@@ -201,32 +205,44 @@ fun RiderHomeScreen(
     // Rotate and broadcast ephemeral BLE beacon while on duty + bleBeaconEnabled
     LaunchedEffect(onDuty, settings.bleBeaconEnabled) {
         if (!onDuty || !settings.bleBeaconEnabled) {
-            TrikeBleBeacon.stop()
+            TrikeBleBackgroundService.stopRiderBeacon(context)
             runCatching { SettingsRepo.clearRiderBeacon() }
             return@LaunchedEffect
         }
         if (!TrikeBlePermissions.hasPermissions(context, TrikeBlePermissions.requiredAdvertisePermissions())) {
+            bannerMessage = "Grant Bluetooth permissions to broadcast your rider beacon."
             return@LaunchedEffect
         }
-        while (onDuty && settings.bleBeaconEnabled) {
-            val lease = runCatching { SettingsRepo.rotateRiderBeacon(ttlMinutes = 30) }.getOrNull()
-            if (lease != null) {
-                TrikeBleBeacon.start(context, lease.beaconToken)
-            }
-            delay(25 * 60 * 1000L)
-        }
+        TrikeBleBackgroundService.startRiderBeacon(context)
     }
 
     // Observe real nearby pending requests across Batangas City (3 km radius)
     LaunchedEffect(onDuty) {
         if (!onDuty) {
             pendingRides = emptyList()
+            pendingRequestTracker.reset()
             return@LaunchedEffect
         }
         while (onDuty) {
             try {
                 RideRepo.observePendingRequests(radiusMeters = 3000).collect { list ->
+                    val newRequestIds = pendingRequestTracker.update(list.map { it.id })
+                    val newlyVisible = list.filter { it.id in newRequestIds }
                     pendingRides = list
+                    if (shouldShowPendingRequestAlert(
+                            newRequestCount = newlyVisible.size,
+                            notificationsEnabled = settings.notificationsEnabled,
+                            screenVisible = (context as? LifecycleOwner)?.lifecycle?.currentState
+                                ?.isAtLeast(Lifecycle.State.STARTED) == true
+                        )
+                    ) {
+                        bannerMessage = if (newlyVisible.size == 1) {
+                            "New passenger request near you."
+                        } else {
+                            "${newlyVisible.size} new passenger requests near you."
+                        }
+                        if (settings.requestSoundAlerts) playRiderRequestAlert(context)
+                    }
                     list.forEach { r ->
                         r.passengerId?.let { pid ->
                             if (!passengerProfiles.containsKey(pid)) {
@@ -306,7 +322,7 @@ fun RiderHomeScreen(
                             runCatching { RideRepo.goOffDuty() }
                                 .onSuccess {
                                     onDuty = false
-                                    TrikeBleBeacon.stop()
+                                    TrikeBleBackgroundService.stopRiderBeacon(context)
                                     runCatching { SettingsRepo.clearRiderBeacon() }
                                 }
                                 .onFailure { bannerMessage = RideRepo.cleanError(it, "Could not go off duty.") }
@@ -386,7 +402,7 @@ fun RiderHomeScreen(
                                 takenMessage = null
                                 runCatching { RideRepo.acceptRide(activeRequest.id) }
                                     .onSuccess { claimed ->
-                                        TrikeBleBeacon.stop()
+                                        TrikeBleBackgroundService.stopRiderBeacon(context)
                                         runCatching { SettingsRepo.clearRiderBeacon() }
                                         onAccept(claimed.id)
                                     }
@@ -461,6 +477,11 @@ private fun formatOnlineDuration(seconds: Int): String {
     val hours = seconds / 3600
     val mins = (seconds % 3600) / 60
     return if (hours > 0) "${hours}h ${mins}m" else "${mins}m"
+}
+
+private fun playRiderRequestAlert(context: Context) {
+    val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) ?: return
+    RingtoneManager.getRingtone(context, soundUri)?.play()
 }
 
 private fun riderInitialsOf(name: String): String {
@@ -608,7 +629,7 @@ private fun DutyNote(onDuty: Boolean) {
             Icon(TrikeIcons.Eye, null, tint = Gray600, modifier = Modifier.size(20.dp))
         }
         Text(
-            text = if (onDuty) "You're live · sharing your location every 5 seconds"
+            text = if (onDuty) "You're live · sharing location every 5 seconds. Keep this screen open for request alerts."
             else "You're off duty. Passengers can't see you on the map.",
             color = if (onDuty) TealDeep else Gray600,
             fontFamily = Nunito,

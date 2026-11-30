@@ -47,7 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import com.batstate.triketrack.ble.TrikeBleBeacon
+import com.batstate.triketrack.ble.TrikeBleBackgroundService
 import com.batstate.triketrack.ble.TrikeBlePermissions
 import com.batstate.triketrack.data.AuthRepo
 import com.batstate.triketrack.data.MyProfile
@@ -137,6 +137,7 @@ fun RiderProfileScreen(
         if (granted) {
             statusMessage = null
             persistSettings(settings.copy(bleBeaconEnabled = true))
+            TrikeBleBackgroundService.startRiderBeacon(context)
         } else {
             statusMessage = "Bluetooth advertise permission is required for the nearby beacon."
             persistSettings(settings.copy(bleBeaconEnabled = false))
@@ -349,11 +350,12 @@ fun RiderProfileScreen(
                         if (TrikeBlePermissions.hasPermissions(context, perms)) {
                             statusMessage = null
                             persistSettings(settings.copy(bleBeaconEnabled = true))
+                            TrikeBleBackgroundService.startRiderBeacon(context)
                         } else {
                             advertisePermLauncher.launch(perms)
                         }
                     } else {
-                        TrikeBleBeacon.stop()
+                        TrikeBleBackgroundService.stopRiderBeacon(context)
                         scope.launch { runCatching { SettingsRepo.clearRiderBeacon() } }
                         statusMessage = null
                         persistSettings(settings.copy(bleBeaconEnabled = false))
@@ -382,7 +384,7 @@ fun RiderProfileScreen(
                     .border(1.5.dp, Gray300, RoundedCornerShape(28.dp))
                     .clickable {
                         scope.launch {
-                            TrikeBleBeacon.stop()
+                            TrikeBleBackgroundService.stopRiderBeacon(context)
                             runCatching { SettingsRepo.clearRiderBeacon() }
                             runCatching { AuthRepo.signOut() }
                             onLogout()

@@ -47,7 +47,14 @@ object TrikeBlePermissions {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             list += Manifest.permission.BLUETOOTH_SCAN
             list += Manifest.permission.BLUETOOTH_CONNECT
+        } else {
+            list += Manifest.permission.ACCESS_FINE_LOCATION
         }
+        return list.toTypedArray()
+    }
+
+    fun requiredNearbyAlertPermissions(): Array<String> {
+        val list = requiredScanPermissions().toMutableList()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             list += Manifest.permission.POST_NOTIFICATIONS
         }
@@ -161,11 +168,7 @@ object TrikeBleScanner {
         onBeaconDetected: (tokenHex: String, rssi: Int) -> Unit,
         onError: (String) -> Unit = {}
     ): Boolean {
-        val scanPerms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN)
-        } else {
-            emptyArray()
-        }
+        val scanPerms = TrikeBlePermissions.requiredScanPermissions()
         if (!TrikeBlePermissions.hasPermissions(context, scanPerms)) {
             onError("Bluetooth scan permission is required.")
             return false
@@ -234,13 +237,15 @@ object TrikeBleScanner {
     }
 
     @SuppressLint("MissingPermission")
-    fun notifyNearbyTricycle(context: Context, plate: String?, bodyNo: String?) {
+    fun notifyNearbyTricycle(context: Context, plate: String?, bodyNo: String?): Boolean {
         ensureNotificationChannel(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            return false
         }
+        val notificationManager = NotificationManagerCompat.from(context)
+        if (!notificationManager.areNotificationsEnabled()) return false
 
         val label = buildString {
             append("An available tricycle is passing nearby")
@@ -258,7 +263,12 @@ object TrikeBleScanner {
             .setAutoCancel(true)
             .build()
 
-        NotificationManagerCompat.from(context).notify((plate ?: "trike").hashCode(), notification)
+        return try {
+            notificationManager.notify((plate ?: "trike").hashCode(), notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     private fun ensureNotificationChannel(context: Context) {
