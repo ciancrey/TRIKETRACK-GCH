@@ -176,7 +176,7 @@ fun PassengerProfileScreen(
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                spotLocationError = "Location search failed: ${e.message ?: "try again"}"
+                spotLocationError = RideRepo.cleanError(e, "Location search failed. Try again.")
             } finally {
                 searchingSpotLocation = false
             }

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.batstate.triketrack.R
+import com.batstate.triketrack.data.RideRepo
 import com.batstate.triketrack.data.AuthRepo
 import com.batstate.triketrack.data.SessionPrefs
 import com.batstate.triketrack.ui.components.ThemeToggle
@@ -301,7 +302,7 @@ fun LoginScreen(
                                 SessionPrefs.setKeepSignedIn(context, rememberMe)
                                 onLogin()
                             } catch (e: Exception) {
-                                error = e.message ?: "Login failed"
+                                error = RideRepo.cleanError(e, "Login failed. Please try again.")
                             }
                             loading = false
                         }

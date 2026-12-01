@@ -142,7 +142,7 @@ fun FindingRiderScreen(
                     return@LaunchedEffect
                 }
             } catch (e: Exception) {
-                statusNote = "Reconnecting… (${e.message?.take(40) ?: "network"})"
+                statusNote = if (RideRepo.isNetworkError(e)) "No internet. Reconnecting…" else "Reconnecting…"
                 delay(2_500)
             }
         }

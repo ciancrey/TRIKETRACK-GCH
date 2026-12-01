@@ -182,7 +182,7 @@ fun RequestRideScreen(
                     }
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
-                    addressError = "Address search failed: ${e.message ?: "try again"}"
+                    addressError = RideRepo.cleanError(e, "Address search failed. Try again.")
                 } finally {
                     searchingAddress = false
                 }

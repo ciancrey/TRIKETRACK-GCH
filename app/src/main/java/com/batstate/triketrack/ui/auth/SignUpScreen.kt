@@ -54,6 +54,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.data.RideRepo
 import com.batstate.triketrack.data.AuthRepo
 import com.batstate.triketrack.data.SessionPrefs
 import com.batstate.triketrack.ui.theme.Danger
@@ -376,7 +377,7 @@ fun SignUpScreen(
                                     SessionPrefs.setKeepSignedIn(context, true)
                                     onCreate()
                                 } catch (e: Exception) {
-                                    error = e.message ?: "Sign up failed"
+                                    error = RideRepo.cleanError(e, "Sign up failed. Please try again.")
                                 }
                                 loading = false
                             }

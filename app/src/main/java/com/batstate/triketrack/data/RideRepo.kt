@@ -135,11 +135,77 @@ data class RiderEarningsSummary(
 
 object RideRepo {
 
-    fun cleanError(e: Throwable, fallback: String = "Something went wrong."): String {
-        val firstLine = e.message
-            ?.lineSequence()
-            ?.map { it.trim() }
-            ?.firstOrNull { it.isNotEmpty() && !it.startsWith("URL:") && !it.startsWith("Headers:") }
+    const val NO_INTERNET_MESSAGE =
+        "No internet connection. Check your Wi-Fi or mobile data and try again."
+
+    /** True when the error is caused by no internet, a dropped connection or a timeout. */
+    fun isNetworkError(e: Throwable): Boolean {
+        var cur: Throwable? = e
+        var depth = 0
+        while (cur != null && depth < 8) {
+            if (cur is java.net.UnknownHostException ||
+                cur is java.net.ConnectException ||
+                cur is java.net.SocketTimeoutException ||
+                cur is java.net.NoRouteToHostException ||
+                cur is java.net.SocketException ||
+                cur is javax.net.ssl.SSLException ||
+                cur::class.java.simpleName.contains("HttpRequestException") ||
+                cur::class.java.simpleName.contains("Timeout")
+            ) return true
+            val msg = cur.message.orEmpty().lowercase()
+            if ("unable to resolve host" in msg || "failed to connect" in msg ||
+                "network is unreachable" in msg || "no address associated" in msg ||
+                "connection reset" in msg || "connection refused" in msg || "timed out" in msg
+            ) return true
+            cur = cur.cause
+            depth++
+        }
+        return false
+    }
+
+    /**
+     * Turns any error into a short, friendly message for the screen.
+     * Raw HTTP details (URLs, headers, stack info) are never shown to users.
+     */
+    fun cleanError(e: Throwable, fallback: String = "Something went wrong. Please try again."): String {
+        if (e is kotlinx.coroutines.CancellationException) return fallback
+        if (isNetworkError(e)) return NO_INTERNET_MESSAGE
+
+        val raw = e.message.orEmpty()
+        val lower = raw.lowercase()
+        val status = (e as? io.github.jan.supabase.exceptions.RestException)?.statusCode
+        when {
+            "invalid login credentials" in lower || "invalid_credentials" in lower ->
+                return "Wrong email/mobile number or password."
+            "email not confirmed" in lower ->
+                return "Please confirm your email first. Check your inbox."
+            "user already registered" in lower || "already been registered" in lower ->
+                return "An account with this email or mobile number already exists."
+            "jwt expired" in lower || "invalid jwt" in lower || "refresh token" in lower ||
+                "session not found" in lower || "not signed in" in lower || "hindi naka-login" in lower ->
+                return "Your session expired. Please log in again."
+            "rate limit" in lower || "too many requests" in lower || status == 429 ->
+                return "Too many attempts. Please wait a minute and try again."
+            "permission denied" in lower || "row-level security" in lower || "42501" in lower ->
+                return "You don't have permission to do that."
+            "duplicate key" in lower || "23505" in lower ->
+                return "That already exists."
+            (status != null && status >= 500) ||
+                "internal server error" in lower || "bad gateway" in lower || "service unavailable" in lower ->
+                return "TrikeTrack's server is busy right now. Please try again in a moment."
+        }
+
+        val firstLine = raw
+            .lineSequence()
+            .map { it.trim() }
+            .firstOrNull {
+                it.isNotEmpty() &&
+                    !it.startsWith("URL:") &&
+                    !it.startsWith("Headers:") &&
+                    !it.startsWith("HTTP request to") &&
+                    !it.contains("http://") &&
+                    !it.contains("https://")
+            }
         return firstLine?.take(140) ?: fallback
     }
 
