@@ -73,6 +73,7 @@ import com.batstate.triketrack.ui.components.NavTab
 import com.batstate.triketrack.ui.components.OsmGchMap
 import com.batstate.triketrack.ui.components.OsmPin
 import com.batstate.triketrack.ui.components.WeatherStrip
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.components.NotificationBell
@@ -111,10 +112,11 @@ fun RiderHomeScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val view = LocalView.current
-    DisposableEffect(Unit) {
+    val darkUi = Tk.isDark
+    DisposableEffect(darkUi) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightStatusBars = !darkUi
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
@@ -271,7 +273,7 @@ fun RiderHomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(White)
+            .background(Tk.bg)
     ) {
         Column(
             modifier = Modifier
@@ -349,7 +351,7 @@ fun RiderHomeScreen(
             DutyNote(onDuty)
 
             if (!onDuty) {
-                SectionHeader("Your area") { Pill("Hidden", Gray100, Gray600) }
+                SectionHeader("Your area") { Pill("Hidden", Tk.soft, Tk.sub) }
                 HiddenMap(riderLat, riderLng)
 
                 Row(
@@ -357,10 +359,10 @@ fun RiderHomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Today", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+                    Text("Today", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 16.sp)
                     Text(
                         "See earnings",
-                        color = GoldDeep,
+                        color = Tk.goldText,
                         fontFamily = PaytoneOne,
                         fontSize = 13.sp,
                         modifier = Modifier.clickable { onEarnings() }
@@ -373,7 +375,7 @@ fun RiderHomeScreen(
                 }
             } else {
                 SectionHeader("Pickup requests near you") {
-                    Pill("${visibleRequests.size} new", GoldSoft, GoldDeep)
+                    Pill("${visibleRequests.size} new", Tk.goldSoft, Tk.goldText)
                 }
                 LiveRequestMap(
                     riderLat = riderLat,
@@ -415,7 +417,7 @@ fun RiderHomeScreen(
                         }
                     )
                     if (otherRequests.isNotEmpty()) {
-                        Text("Also waiting", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+                        Text("Also waiting", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 16.sp)
                         otherRequests.forEach { other ->
                             val otherName = other.passengerId?.let { passengerProfiles[it]?.fullName }
                                 ?: "Passenger"
@@ -435,8 +437,8 @@ fun RiderHomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Weather", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
-                Text("Batangas City", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                Text("Weather", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 16.sp)
+                Text("Batangas City", color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
             }
             WeatherStrip()
         }
@@ -521,8 +523,8 @@ private fun RiderHeader(
                 Text(initials, color = Gold, fontFamily = PaytoneOne, fontSize = 15.sp)
             }
             Column {
-                Text("Welcome back,", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
-                Text(name, color = Ink900, fontFamily = PaytoneOne, fontSize = 18.sp)
+                Text("Welcome back,", color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
+                Text(name, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 18.sp)
             }
         }
         Row(
@@ -532,7 +534,7 @@ private fun RiderHeader(
             NotificationBell(
                 role = "rider",
                 accent = GoldDeep,
-                accentSoft = GoldSoft,
+                accentSoft = Tk.goldSoft,
                 refreshKey = notificationRefreshKey
             )
             Row(
@@ -570,14 +572,14 @@ private fun DutyOption(
     val bg = when {
         selected && isOn -> Teal
         selected && !isOn -> Ink900
-        else -> Gray100
+        else -> Tk.soft
     }
     Row(
         modifier = modifier
             .height(64.dp)
             .clip(shape)
             .background(bg)
-            .then(if (selected) Modifier else Modifier.border(1.dp, Gray200, shape))
+            .then(if (selected) Modifier else Modifier.border(1.dp, Tk.line, shape))
             .clickable { onClick() }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -586,7 +588,7 @@ private fun DutyOption(
         Box(
             modifier = Modifier
                 .size(28.dp)
-                .background(if (selected) White.copy(alpha = 0.18f) else White, CircleShape),
+                .background(if (selected) White.copy(alpha = 0.18f) else Tk.card, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Box(
@@ -596,7 +598,7 @@ private fun DutyOption(
                         when {
                             selected && isOn -> Gold
                             isOn -> Teal
-                            else -> Gray500
+                            else -> Tk.muted
                         },
                         CircleShape
                     )
@@ -605,13 +607,13 @@ private fun DutyOption(
         Column {
             Text(
                 title,
-                color = if (selected) White else Ink900,
+                color = if (selected) White else Tk.ink,
                 fontFamily = PaytoneOne,
                 fontSize = 15.sp
             )
             Text(
                 subtitle,
-                color = if (selected) White.copy(alpha = 0.75f) else Gray500,
+                color = if (selected) White.copy(alpha = 0.75f) else Tk.muted,
                 fontFamily = Nunito,
                 fontSize = 12.sp
             )
@@ -624,7 +626,7 @@ private fun DutyNote(onDuty: Boolean) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (onDuty) TealSoft else Gray100, RoundedCornerShape(18.dp))
+            .background(if (onDuty) Tk.tealSoft else Tk.soft, RoundedCornerShape(18.dp))
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -643,12 +645,12 @@ private fun DutyNote(onDuty: Boolean) {
                 )
             }
         } else {
-            Icon(TrikeIcons.Eye, null, tint = Gray600, modifier = Modifier.size(20.dp))
+            Icon(TrikeIcons.Eye, null, tint = Tk.sub, modifier = Modifier.size(20.dp))
         }
         Text(
             text = if (onDuty) "You're live · sharing location every 5 seconds. Keep this screen open for request alerts."
             else "You're off duty. Passengers can't see you on the map.",
-            color = if (onDuty) TealDeep else Gray600,
+            color = if (onDuty) Tk.tealText else Tk.sub,
             fontFamily = Nunito,
             fontWeight = FontWeight.Medium,
             fontSize = 13.sp,
@@ -665,7 +667,7 @@ private fun SectionHeader(title: String, trailing: @Composable () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(title, color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+        Text(title, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 16.sp)
         trailing()
     }
 }
@@ -687,11 +689,11 @@ private fun Pill(text: String, bg: Color, fg: Color) {
 private fun TodayTile(value: String, label: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
-            .background(Gray100, RoundedCornerShape(16.dp))
+            .background(Tk.soft, RoundedCornerShape(16.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        Text(value, color = Ink900, fontFamily = PaytoneOne, fontSize = 20.sp)
-        Text(label, color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+        Text(value, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 20.sp)
+        Text(label, color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
     }
 }
 
@@ -718,7 +720,7 @@ private fun HiddenMap(lat: Double, lng: Double) {
                 .align(Alignment.Center)
                 .padding(horizontal = 40.dp)
                 .shadow(12.dp, RoundedCornerShape(24.dp), spotColor = Ink900.copy(alpha = 0.25f))
-                .background(White, RoundedCornerShape(24.dp))
+                .background(Tk.card, RoundedCornerShape(24.dp))
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -726,15 +728,15 @@ private fun HiddenMap(lat: Double, lng: Double) {
             Box(
                 modifier = Modifier
                     .size(52.dp)
-                    .background(Gray100, CircleShape),
+                    .background(Tk.soft, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(TrikeIcons.Trike, null, tint = Gray500, modifier = Modifier.size(26.dp))
+                Icon(TrikeIcons.Trike, null, tint = Tk.muted, modifier = Modifier.size(26.dp))
             }
-            Text("You're hidden", color = Ink900, fontFamily = PaytoneOne, fontSize = 17.sp)
+            Text("You're hidden", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 17.sp)
             Text(
                 "Tap On duty to appear on the map and get pickup requests across Batangas City.",
-                color = Gray600,
+                color = Tk.sub,
                 fontFamily = Nunito,
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
@@ -852,10 +854,10 @@ private fun RequestCard(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .background(TealSoft, CircleShape),
+                    .background(Tk.tealSoft, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Text(riderInitialsOf(passengerName), color = TealDeep, fontFamily = PaytoneOne, fontSize = 16.sp)
+                Text(riderInitialsOf(passengerName), color = Tk.tealText, fontFamily = PaytoneOne, fontSize = 16.sp)
             }
             Column(Modifier.weight(1f)) {
                 Text(passengerName, color = White, fontFamily = PaytoneOne, fontSize = 18.sp)
@@ -949,8 +951,8 @@ private fun AlsoWaitingRow(ride: RideRow, passengerName: String, pickupStreet: S
         modifier = Modifier
             .fillMaxWidth()
             .height(72.dp)
-            .background(White, shape)
-            .border(1.dp, Gray200, shape)
+            .background(Tk.card, shape)
+            .border(1.dp, Tk.line, shape)
             .padding(start = 14.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -958,22 +960,22 @@ private fun AlsoWaitingRow(ride: RideRow, passengerName: String, pickupStreet: S
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .background(TealSoft, CircleShape),
+                .background(Tk.tealSoft, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Text(riderInitialsOf(passengerName), color = TealDeep, fontFamily = PaytoneOne, fontSize = 14.sp)
+            Text(riderInitialsOf(passengerName), color = Tk.tealText, fontFamily = PaytoneOne, fontSize = 14.sp)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(passengerName, color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
+            Text(passengerName, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 15.sp)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(TrikeIcons.Pin, null, tint = GoldDeep, modifier = Modifier.size(14.dp))
-                Text(pickupStreet, color = Gray600, fontFamily = Nunito, fontSize = 12.sp)
+                Icon(TrikeIcons.Pin, null, tint = Tk.goldText, modifier = Modifier.size(14.dp))
+                Text(pickupStreet, color = Tk.sub, fontFamily = Nunito, fontSize = 12.sp)
             }
         }
-        Text("${ride.passengers} pax · ₱${ride.total ?: (ride.passengers * 15)}", color = Gray600, fontFamily = Nunito, fontSize = 13.sp)
+        Text("${ride.passengers} pax · ₱${ride.total ?: (ride.passengers * 15)}", color = Tk.sub, fontFamily = Nunito, fontSize = 13.sp)
     }
 }
 
@@ -1014,7 +1016,7 @@ private fun WaitingCard() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Gray100, RoundedCornerShape(24.dp))
+            .background(Tk.soft, RoundedCornerShape(24.dp))
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -1022,7 +1024,7 @@ private fun WaitingCard() {
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .background(TealSoft, CircleShape),
+                .background(Tk.tealSoft, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Box(
@@ -1032,10 +1034,10 @@ private fun WaitingCard() {
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Waiting for requests...", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+            Text("Waiting for requests...", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 16.sp)
             Text(
                 "Stay on duty. You'll get an alert when a passenger nearby asks for a ride.",
-                color = Gray600,
+                color = Tk.sub,
                 fontFamily = Nunito,
                 fontSize = 13.sp,
                 lineHeight = 18.sp

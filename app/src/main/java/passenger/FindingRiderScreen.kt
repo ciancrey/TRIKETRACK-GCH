@@ -54,6 +54,7 @@ import androidx.core.view.WindowCompat
 import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.RideRepo
 import com.batstate.triketrack.data.RideRow
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
@@ -83,10 +84,11 @@ fun FindingRiderScreen(
     onFailed: (reason: String) -> Unit = {}
 ) {
     val view = LocalView.current
-    DisposableEffect(Unit) {
+    val darkUi = Tk.isDark
+    DisposableEffect(darkUi) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightStatusBars = !darkUi
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
@@ -156,7 +158,7 @@ fun FindingRiderScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(White)
+            .background(Tk.bg)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -169,7 +171,7 @@ fun FindingRiderScreen(
         ) {
             Text(
                 text = "Finding a rider...",
-                color = Ink900,
+                color = Tk.ink,
                 fontFamily = PaytoneOne,
                 fontSize = 28.sp,
                 lineHeight = 35.sp,
@@ -179,7 +181,7 @@ fun FindingRiderScreen(
             Text(
                 text = statusNote
                     ?: "Your request was sent to riders on duty nearby. The first rider to accept will pick you up.",
-                color = Gray600,
+                color = Tk.sub,
                 fontFamily = Nunito,
                 fontSize = 14.sp,
                 lineHeight = 21.sp,
@@ -210,8 +212,8 @@ fun FindingRiderScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(White, cardShape)
-                    .border(1.dp, Gray200, cardShape)
+                    .background(Tk.card, cardShape)
+                    .border(1.dp, Tk.line, cardShape)
                     .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -219,7 +221,7 @@ fun FindingRiderScreen(
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .background(TealSoft, RoundedCornerShape(12.dp)),
+                        .background(Tk.tealSoft, RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(TrikeIcons.Pin, null, tint = Teal, modifier = Modifier.size(20.dp))
@@ -227,13 +229,13 @@ fun FindingRiderScreen(
                 Column(Modifier.weight(1f)) {
                     Text(
                         pickupLabel,
-                        color = Ink900,
+                        color = Tk.ink,
                         fontFamily = PaytoneOne,
                         fontSize = 15.sp
                     )
-                    Text(summary, color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                    Text(summary, color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
                 }
-                Text("₱$displayTotal", color = GoldDeep, fontFamily = PaytoneOne, fontSize = 18.sp)
+                Text("₱$displayTotal", color = Tk.goldText, fontFamily = PaytoneOne, fontSize = 18.sp)
             }
 
             Box(
@@ -241,7 +243,7 @@ fun FindingRiderScreen(
                     .fillMaxWidth()
                     .height(56.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .border(1.5.dp, Gray300, RoundedCornerShape(28.dp))
+                    .border(1.5.dp, Tk.outline, RoundedCornerShape(28.dp))
                     .clickable(enabled = !cancelling) {
                         scope.launch {
                             cancelling = true
@@ -315,7 +317,7 @@ private fun Radar(side: androidx.compose.ui.unit.Dp, k: Float, timer: String) {
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(timer, color = Ink900, fontFamily = PaytoneOne, fontSize = 40.sp)
+                Text(timer, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 40.sp)
                 Text("searching", color = Ink800, fontFamily = Nunito, fontSize = 13.sp)
             }
         }

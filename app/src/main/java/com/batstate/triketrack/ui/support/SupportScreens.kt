@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
 import com.batstate.triketrack.ui.theme.GoldSoft
@@ -138,7 +139,7 @@ private val commonFaqs = listOf(
 fun HelpFaqScreen(role: String, onBack: () -> Unit) {
     val isRider = role == "rider"
     val accent = if (isRider) GoldDeep else Teal
-    val soft = if (isRider) GoldSoft else TealSoft
+    val soft = if (isRider) Tk.goldSoft else Tk.tealSoft
     InfoPageScaffold(
         title = "Help & FAQ",
         subtitle = if (isRider) "Answers for TrikeTrack riders" else "Answers for TrikeTrack passengers",
@@ -164,8 +165,8 @@ private fun FaqItem(faq: Faq, accent: Color) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(White, RoundedCornerShape(16.dp))
-            .border(1.dp, Gray200, RoundedCornerShape(16.dp))
+            .background(Tk.card, RoundedCornerShape(16.dp))
+            .border(1.dp, Tk.line, RoundedCornerShape(16.dp))
             .clickable { open = !open }
             .animateContentSize()
             .padding(16.dp)
@@ -176,7 +177,7 @@ private fun FaqItem(faq: Faq, accent: Color) {
         ) {
             Text(
                 faq.question,
-                color = Ink900,
+                color = Tk.ink,
                 fontFamily = PaytoneOne,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
@@ -208,7 +209,7 @@ fun PrivacySafetyScreen(
     onOpenPrivacyPolicy: () -> Unit
 ) {
     val isRider = role == "rider"
-    val soft = if (isRider) GoldSoft else TealSoft
+    val soft = if (isRider) Tk.goldSoft else Tk.tealSoft
     val accent = if (isRider) GoldDeep else Teal
     InfoPageScaffold(
         title = "Privacy & safety",
@@ -381,17 +382,18 @@ private fun InfoPageScaffold(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val view = LocalView.current
-    DisposableEffect(Unit) {
+    val darkUi = Tk.isDark
+    DisposableEffect(darkUi) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightStatusBars = !darkUi
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Gray100)
+            .background(Tk.soft)
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
@@ -401,15 +403,15 @@ private fun InfoPageScaffold(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .background(White, CircleShape)
+                .background(Tk.card, CircleShape)
                 .clickable { onBack() },
             contentAlignment = Alignment.Center
         ) {
-            Icon(TrikeIcons.ChevronLeft, "Back", tint = Ink900, modifier = Modifier.size(22.dp))
+            Icon(TrikeIcons.ChevronLeft, "Back", tint = Tk.ink, modifier = Modifier.size(22.dp))
         }
         Spacer(Modifier.height(4.dp))
-        Text(title, color = Ink900, fontFamily = PaytoneOne, fontSize = 26.sp, lineHeight = 32.sp)
-        Text(subtitle, color = Gray600, fontFamily = Nunito, fontSize = 14.sp, lineHeight = 20.sp)
+        Text(title, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 26.sp, lineHeight = 32.sp)
+        Text(subtitle, color = Tk.sub, fontFamily = Nunito, fontSize = 14.sp, lineHeight = 20.sp)
         Spacer(Modifier.height(8.dp))
         content()
     }
@@ -419,7 +421,7 @@ private fun InfoPageScaffold(
 private fun SectionTitle(text: String) {
     Text(
         text.uppercase(),
-        color = Gray500,
+        color = Tk.muted,
         fontFamily = PaytoneOne,
         fontSize = 12.sp,
         modifier = Modifier.padding(top = 4.dp, start = 4.dp)
@@ -428,7 +430,7 @@ private fun SectionTitle(text: String) {
 
 @Composable
 private fun Body(text: String) {
-    Text(text, color = Gray600, fontFamily = Nunito, fontSize = 14.sp, lineHeight = 21.sp)
+    Text(text, color = Tk.sub, fontFamily = Nunito, fontSize = 14.sp, lineHeight = 21.sp)
 }
 
 @Composable
@@ -436,7 +438,7 @@ private fun Bullet(text: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(White, RoundedCornerShape(14.dp))
+            .background(Tk.card, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -446,7 +448,7 @@ private fun Bullet(text: String) {
                 .size(6.dp)
                 .background(Gold, CircleShape)
         )
-        Text(text, color = Ink900, fontFamily = Nunito, fontSize = 14.sp, lineHeight = 20.sp)
+        Text(text, color = Tk.ink, fontFamily = Nunito, fontSize = 14.sp, lineHeight = 20.sp)
     }
 }
 
@@ -459,7 +461,7 @@ private fun NoteCard(background: Color, title: String, body: String) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Text(title, color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+        Text(title, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 14.sp)
         Body(body)
     }
 }
@@ -469,11 +471,11 @@ private fun LegalSection(title: String, body: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(White, RoundedCornerShape(16.dp))
+            .background(Tk.card, RoundedCornerShape(16.dp))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(title, color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
+        Text(title, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 15.sp)
         Body(body)
     }
 }
@@ -483,12 +485,12 @@ private fun LinkRow(label: String, accent: Color, onClick: () -> Unit, icon: Ima
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(White, RoundedCornerShape(14.dp))
+            .background(Tk.card, RoundedCornerShape(14.dp))
             .clickable { onClick() }
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text(label, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 14.sp, modifier = Modifier.weight(1f))
         Icon(icon, null, tint = accent, modifier = Modifier.size(18.dp))
     }
 }

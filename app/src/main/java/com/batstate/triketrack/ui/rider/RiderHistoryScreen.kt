@@ -48,6 +48,7 @@ import com.batstate.triketrack.data.supabase
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.NavIsland
 import com.batstate.triketrack.ui.components.NavTab
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
 import com.batstate.triketrack.ui.theme.Gray100
@@ -87,10 +88,11 @@ private val riderDayFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, M
 @Composable
 fun RiderHistoryScreen(onNavigate: (NavTab) -> Unit = {}) {
     val view = LocalView.current
-    DisposableEffect(Unit) {
+    val darkUi = Tk.isDark
+    DisposableEffect(darkUi) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightStatusBars = !darkUi
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
@@ -155,7 +157,7 @@ fun RiderHistoryScreen(onNavigate: (NavTab) -> Unit = {}) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(White)
+            .background(Tk.bg)
     ) {
         Column(
             modifier = Modifier
@@ -172,14 +174,14 @@ fun RiderHistoryScreen(onNavigate: (NavTab) -> Unit = {}) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Trip history", color = Ink900, fontFamily = PaytoneOne, fontSize = 28.sp)
+                Text("Trip history", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 28.sp)
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .background(Gray100, CircleShape),
+                        .background(Tk.soft, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(TrikeIcons.Calendar, "Calendar", tint = Ink900, modifier = Modifier.size(20.dp))
+                    Icon(TrikeIcons.Calendar, "Calendar", tint = Tk.ink, modifier = Modifier.size(20.dp))
                 }
             }
 
@@ -218,14 +220,14 @@ fun RiderHistoryScreen(onNavigate: (NavTab) -> Unit = {}) {
                         modifier = Modifier
                             .height(36.dp)
                             .clip(RoundedCornerShape(18.dp))
-                            .background(if (filter == label) Ink900 else Gray100)
+                            .background(if (filter == label) Ink900 else Tk.soft)
                             .clickable { filter = label }
                             .padding(horizontal = 16.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = label,
-                            color = if (filter == label) White else Gray600,
+                            color = if (filter == label) White else Tk.sub,
                             fontFamily = Nunito,
                             fontWeight = FontWeight.Medium,
                             fontSize = 14.sp
@@ -236,12 +238,12 @@ fun RiderHistoryScreen(onNavigate: (NavTab) -> Unit = {}) {
 
             if (loading) {
                 Spacer(Modifier.height(28.dp))
-                Text("Loading your trips…", color = Gray500, fontFamily = Nunito, fontSize = 14.sp)
+                Text("Loading your trips…", color = Tk.muted, fontFamily = Nunito, fontSize = 14.sp)
             } else if (groups.isEmpty()) {
                 Spacer(Modifier.height(28.dp))
                 Text(
                     "No completed trips yet for this filter.",
-                    color = Gray500,
+                    color = Tk.muted,
                     fontFamily = Nunito,
                     fontSize = 14.sp
                 )
@@ -250,7 +252,7 @@ fun RiderHistoryScreen(onNavigate: (NavTab) -> Unit = {}) {
                     Spacer(Modifier.height(24.dp))
                     Text(
                         text = group.label,
-                        color = Gray500,
+                        color = Tk.muted,
                         fontFamily = Nunito,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
@@ -323,8 +325,8 @@ private fun RiderTripRow(trip: RiderTrip) {
         modifier = Modifier
             .fillMaxWidth()
             .height(72.dp)
-            .background(White, shape)
-            .border(1.dp, Gray200, shape)
+            .background(Tk.card, shape)
+            .border(1.dp, Tk.line, shape)
             .padding(start = 14.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -332,24 +334,24 @@ private fun RiderTripRow(trip: RiderTrip) {
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .background(TealSoft, CircleShape),
+                .background(Tk.tealSoft, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Text(trip.initials, color = TealDeep, fontFamily = PaytoneOne, fontSize = 14.sp)
+            Text(trip.initials, color = Tk.tealText, fontFamily = PaytoneOne, fontSize = 14.sp)
         }
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(trip.name, color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
+            Text(trip.name, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 15.sp)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(TrikeIcons.Pin, null, tint = GoldDeep, modifier = Modifier.size(14.dp))
-                Text(trip.place, color = Gray600, fontFamily = Nunito, fontSize = 13.sp)
+                Icon(TrikeIcons.Pin, null, tint = Tk.goldText, modifier = Modifier.size(14.dp))
+                Text(trip.place, color = Tk.sub, fontFamily = Nunito, fontSize = 13.sp)
             }
         }
-        Text(trip.time, color = Gray500, fontFamily = Nunito, fontSize = 13.sp)
+        Text(trip.time, color = Tk.muted, fontFamily = Nunito, fontSize = 13.sp)
     }
 }

@@ -54,11 +54,15 @@ import com.batstate.triketrack.data.SettingsRepo
 import com.batstate.triketrack.data.UserRepo
 import com.batstate.triketrack.data.UserSettings
 import com.batstate.triketrack.data.supabase
+import com.batstate.triketrack.ui.components.DarkModeRow
+import com.batstate.triketrack.ui.components.trikeFieldColors
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.NavIsland
+import com.batstate.triketrack.ui.components.EditableAvatar
 import com.batstate.triketrack.ui.components.NavTab
 import com.batstate.triketrack.ui.components.SlideSwitch
 import com.batstate.triketrack.ui.components.PlateTag
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
@@ -97,10 +101,11 @@ fun RiderProfileScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val view = LocalView.current
-    DisposableEffect(Unit) {
+    val darkUi = Tk.isDark
+    DisposableEffect(darkUi) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightStatusBars = !darkUi
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
@@ -153,7 +158,7 @@ fun RiderProfileScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(White)
+            .background(Tk.bg)
     ) {
         Column(
             modifier = Modifier
@@ -170,16 +175,16 @@ fun RiderProfileScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Profile", color = Ink900, fontFamily = PaytoneOne, fontSize = 28.sp)
+                Text("Profile", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 28.sp)
                 Box(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(Gray100)
+                        .background(Tk.soft)
                         .clickable { openEditProfile() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(TrikeIcons.Edit, "Edit profile", tint = Ink900, modifier = Modifier.size(20.dp))
+                    Icon(TrikeIcons.Edit, "Edit profile", tint = Tk.ink, modifier = Modifier.size(20.dp))
                 }
             }
 
@@ -196,14 +201,29 @@ fun RiderProfileScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .background(GoldSoft, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(me?.initials ?: "", color = GoldDeep, fontFamily = PaytoneOne, fontSize = 22.sp)
-                    }
+                    EditableAvatar(
+                        avatarUrl = me?.avatarUrl,
+                        initials = me?.initials ?: "",
+                        background = GoldSoft,
+                        initialsColor = GoldDeep,
+                        badgeColor = Gold,
+                        badgeIconTint = Ink900,
+                        onUpload = { bytes ->
+                            runCatching { UserRepo.uploadAvatar(bytes) }
+                                .fold(
+                                    onSuccess = { me = it; statusMessage = null; null },
+                                    onFailure = { RideRepo.cleanError(it, "Couldn't upload the photo.") }
+                                )
+                        },
+                        onRemove = {
+                            runCatching { UserRepo.removeAvatar() }
+                                .fold(
+                                    onSuccess = { me = it; null },
+                                    onFailure = { RideRepo.cleanError(it, "Couldn't remove the photo.") }
+                                )
+                        },
+                        onError = { statusMessage = it }
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(fullName, color = White, fontFamily = PaytoneOne, fontSize = 20.sp)
                         Text(
@@ -216,15 +236,15 @@ fun RiderProfileScreen(
                             modifier = Modifier
                                 .padding(top = 4.dp)
                                 .height(30.dp)
-                                .background(GoldSoft, RoundedCornerShape(15.dp))
+                                .background(Tk.goldSoft, RoundedCornerShape(15.dp))
                                 .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(TrikeIcons.Trike, null, tint = GoldDeep, modifier = Modifier.size(14.dp))
+                            Icon(TrikeIcons.Trike, null, tint = Tk.goldText, modifier = Modifier.size(14.dp))
                             Text(
                                 if (verified) "Verified rider" else "Pending verification",
-                                color = GoldDeep,
+                                color = Tk.goldText,
                                 fontFamily = Nunito,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 12.sp
@@ -258,8 +278,8 @@ fun RiderProfileScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(White, cardShape)
-                    .border(1.dp, Gray200, cardShape)
+                    .background(Tk.card, cardShape)
+                    .border(1.dp, Tk.line, cardShape)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -268,10 +288,10 @@ fun RiderProfileScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("My tricycle", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+                    Text("My tricycle", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 16.sp)
                     Text(
                         "Edit",
-                        color = GoldDeep,
+                        color = Tk.goldText,
                         fontFamily = PaytoneOne,
                         fontSize = 13.sp,
                         modifier = Modifier.clickable {
@@ -287,17 +307,17 @@ fun RiderProfileScreen(
                     Box(
                         modifier = Modifier
                             .size(56.dp)
-                            .background(GoldSoft, RoundedCornerShape(16.dp)),
+                            .background(Tk.goldSoft, RoundedCornerShape(16.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(TrikeIcons.Trike, null, tint = GoldDeep, modifier = Modifier.size(28.dp))
+                        Icon(TrikeIcons.Trike, null, tint = Tk.goldText, modifier = Modifier.size(28.dp))
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         PlateTag(plate.ifBlank { "-" })
                         Text(
                             if (verified) "Body no. $bodyNo · shown to passengers"
                             else "Waiting for admin verification",
-                            color = Gray500,
+                            color = Tk.muted,
                             fontFamily = Nunito,
                             fontSize = 12.sp
                         )
@@ -338,6 +358,12 @@ fun RiderProfileScreen(
                 }
             }
 
+            // APPEARANCE
+            RiderSectionLabel("APPEARANCE")
+            RiderMenuCard {
+                DarkModeRow(accent = GoldDeep)
+            }
+
             // SUPPORT
             RiderSectionLabel("SUPPORT")
             RiderMenuCard {
@@ -355,7 +381,7 @@ fun RiderProfileScreen(
                     .fillMaxWidth()
                     .height(56.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .border(1.5.dp, Gray300, RoundedCornerShape(28.dp))
+                    .border(1.5.dp, Tk.outline, RoundedCornerShape(28.dp))
                     .clickable {
                         scope.launch {
                             runCatching { AuthRepo.signOut() }
@@ -372,7 +398,7 @@ fun RiderProfileScreen(
             Spacer(Modifier.height(16.dp))
             Text(
                 text = "TrikeTrack Batangas · v1.0",
-                color = Gray500,
+                color = Tk.muted,
                 fontFamily = Nunito,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
@@ -397,11 +423,15 @@ fun RiderProfileScreen(
     // ───── Edit Profile Dialog ─────
     if (showEditProfile) {
         AlertDialog(
+            containerColor = Tk.card,
+            titleContentColor = Tk.ink,
+            textContentColor = Tk.ink,
             onDismissRequest = { if (!savingProfile) showEditProfile = false },
-            title = { Text("Edit profile", fontFamily = PaytoneOne, color = Ink900) },
+            title = { Text("Edit profile", fontFamily = PaytoneOne, color = Tk.ink) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
+                        colors = trikeFieldColors(GoldDeep),
                         value = editName,
                         onValueChange = { editName = it },
                         label = { Text("Full name") },
@@ -409,6 +439,7 @@ fun RiderProfileScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
+                        colors = trikeFieldColors(GoldDeep),
                         value = editPhone,
                         onValueChange = { editPhone = it },
                         label = { Text("Mobile number") },
@@ -439,7 +470,7 @@ fun RiderProfileScreen(
             },
             dismissButton = {
                 TextButton(enabled = !savingProfile, onClick = { showEditProfile = false }) {
-                    Text("Cancel", color = Gray500)
+                    Text("Cancel", color = Tk.muted)
                 }
             }
         )
@@ -448,18 +479,22 @@ fun RiderProfileScreen(
     // ───── Edit Tricycle Plate Dialog ─────
     if (showEditPlate) {
         AlertDialog(
+            containerColor = Tk.card,
+            titleContentColor = Tk.ink,
+            textContentColor = Tk.ink,
             onDismissRequest = { if (!savingPlate) showEditPlate = false },
-            title = { Text("My tricycle", fontFamily = PaytoneOne, color = Ink900) },
+            title = { Text("My tricycle", fontFamily = PaytoneOne, color = Tk.ink) },
             text = {
                 if (verified) {
                     Text(
                         "Your tricycle plate ($plate) and body number ($bodyNo) are verified by an admin and cannot be edited here.",
-                        color = Gray500,
+                        color = Tk.muted,
                         fontFamily = Nunito,
                         fontSize = 14.sp
                     )
                 } else {
                     OutlinedTextField(
+                        colors = trikeFieldColors(GoldDeep),
                         value = editPlate,
                         onValueChange = { editPlate = it },
                         label = { Text("Plate number") },
@@ -492,7 +527,7 @@ fun RiderProfileScreen(
             },
             dismissButton = {
                 TextButton(enabled = !savingPlate, onClick = { showEditPlate = false }) {
-                    Text(if (verified) "Close" else "Cancel", color = Gray500)
+                    Text(if (verified) "Close" else "Cancel", color = Tk.muted)
                 }
             }
         )
@@ -516,7 +551,7 @@ private fun RiderSectionLabel(text: String) {
     Spacer(Modifier.height(24.dp))
     Text(
         text = text,
-        color = Gray500,
+        color = Tk.muted,
         fontFamily = Nunito,
         fontWeight = FontWeight.Bold,
         fontSize = 12.sp,
@@ -531,8 +566,8 @@ private fun RiderMenuCard(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(White, shape)
-            .border(1.dp, Gray200, shape)
+            .background(Tk.card, shape)
+            .border(1.dp, Tk.line, shape)
             .padding(vertical = 4.dp)
     ) {
         content()
@@ -544,10 +579,10 @@ private fun RiderRowIcon(icon: ImageVector) {
     Box(
         modifier = Modifier
             .size(40.dp)
-            .background(Gray100, RoundedCornerShape(12.dp)),
+            .background(Tk.soft, RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null, tint = Ink900, modifier = Modifier.size(20.dp))
+        Icon(icon, null, tint = Tk.ink, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -569,15 +604,15 @@ private fun RiderNavRow(
         RiderRowIcon(icon)
         Text(
             text = label,
-            color = Ink900,
+            color = Tk.ink,
             fontFamily = Nunito,
             fontSize = 15.sp,
             modifier = Modifier.weight(1f)
         )
         if (value != null) {
-            Text(value, color = Gray500, fontFamily = Nunito, fontSize = 14.sp)
+            Text(value, color = Tk.muted, fontFamily = Nunito, fontSize = 14.sp)
         }
-        Icon(TrikeIcons.ChevronRight, null, tint = Gray500, modifier = Modifier.size(18.dp))
+        Icon(TrikeIcons.ChevronRight, null, tint = Tk.muted, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -598,7 +633,7 @@ private fun RiderToggleRow(
         RiderRowIcon(icon)
         Text(
             text = label,
-            color = Ink900,
+            color = Tk.ink,
             fontFamily = Nunito,
             fontSize = 15.sp,
             modifier = Modifier.weight(1f)

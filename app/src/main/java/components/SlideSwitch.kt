@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -33,12 +34,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.batstate.triketrack.ui.theme.Gray300
 import com.batstate.triketrack.ui.theme.Teal
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.White
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * On/off switch that is changed by SLIDING the thumb (drag or swipe), not by tapping.
+ * On/off switch changed by sliding the thumb. With [tapToToggle] = true a tap also flips it.
  * The thumb follows the finger and settles on the nearest side when released;
  * a quick flick also counts.
  */
@@ -49,7 +51,8 @@ fun SlideSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     activeColor: Color = Teal,
-    inactiveColor: Color = Gray300
+    inactiveColor: Color = Tk.outline,
+    tapToToggle: Boolean = false
 ) {
     val trackWidth = 52.dp
     val trackHeight = 30.dp
@@ -82,6 +85,10 @@ fun SlideSwitch(
             .size(width = trackWidth, height = trackHeight)
             .clip(RoundedCornerShape(trackHeight / 2))
             .background(if (enabled) trackColor else trackColor.copy(alpha = 0.5f))
+            .then(
+                if (tapToToggle) Modifier.clickable(enabled = enabled) { latestOnChange(!latestChecked) }
+                else Modifier
+            )
             .semantics {
                 role = Role.Switch
                 stateDescription = if (checked) "On, slide left to turn off" else "Off, slide right to turn on"

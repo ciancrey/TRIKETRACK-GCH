@@ -37,6 +37,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.batstate.triketrack.data.SavedSpotRepo
+import com.batstate.triketrack.data.SavedSpot
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
@@ -51,10 +57,13 @@ import androidx.core.view.WindowCompat
 import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.FareQuote
 import com.batstate.triketrack.data.RideRepo
+import com.batstate.triketrack.ui.components.trikeFieldColors
 import com.batstate.triketrack.ui.components.MapGeo
 import com.batstate.triketrack.ui.components.OsmGchMap
+import com.batstate.triketrack.ui.components.SavedSpotsDialog
 import com.batstate.triketrack.ui.components.SlideSwitch
 import com.batstate.triketrack.ui.components.OsmPin
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
@@ -91,10 +100,11 @@ fun RequestRideScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    DisposableEffect(Unit) {
+    val darkUi = Tk.isDark
+    DisposableEffect(darkUi) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightStatusBars = !darkUi
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
@@ -111,6 +121,30 @@ fun RequestRideScreen(
     var searchingAddress by remember { mutableStateOf(false) }
     var addressError by remember { mutableStateOf<String?>(null) }
     var recenterTick by remember { mutableStateOf(0) }
+
+    // Saved pickup spots from Profile, shown in a popup so users don't have to type addresses
+    var savedSpots by remember { mutableStateOf<List<SavedSpot>>(emptyList()) }
+    var showSavedSpots by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        savedSpots = runCatching { SavedSpotRepo.getSavedSpots() }.getOrDefault(emptyList())
+    }
+
+    fun useSavedSpot(spot: SavedSpot) {
+        if (pinMode == PinMode.Pickup) {
+            pickupLat = spot.lat
+            pickupLng = spot.lng
+            pickupLabel = spot.label
+            pickupAddress = spot.addressNote?.takeIf { it.isNotBlank() } ?: spot.label
+        } else {
+            dropLat = spot.lat
+            dropLng = spot.lng
+            dropLabel = spot.label
+            dropoffAddress = spot.addressNote?.takeIf { it.isNotBlank() } ?: spot.label
+        }
+        addressError = null
+        recenterTick += 1
+        showSavedSpots = false
+    }
 
     var pax by remember { mutableStateOf(1) }
     var heavy by remember { mutableStateOf(false) }
@@ -214,7 +248,7 @@ fun RequestRideScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(White)
+            .background(Tk.bg)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -235,15 +269,15 @@ fun RequestRideScreen(
                     modifier = Modifier
                         .size(44.dp)
                         .align(Alignment.CenterStart)
-                        .background(Gray100, CircleShape)
+                        .background(Tk.soft, CircleShape)
                         .clickable { onBack() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(TrikeIcons.ChevronLeft, "Back", tint = Ink900, modifier = Modifier.size(22.dp))
+                    Icon(TrikeIcons.ChevronLeft, "Back", tint = Tk.ink, modifier = Modifier.size(22.dp))
                 }
                 Text(
                     text = "Request a ride",
-                    color = Ink900,
+                    color = Tk.ink,
                     fontFamily = PaytoneOne,
                     fontSize = 18.sp,
                     modifier = Modifier.align(Alignment.Center)
@@ -262,6 +296,7 @@ fun RequestRideScreen(
                 ) {
                     pinMode = PinMode.Pickup
                     recenterTick += 1
+                    if (savedSpots.isNotEmpty()) showSavedSpots = true
                 }
                 ModeChip(
                     label = "Pin Drop-off (B)",
@@ -273,12 +308,42 @@ fun RequestRideScreen(
                 }
             }
 
+            // Saved spots shortcut
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Tk.tealSoft)
+                    .clickable { showSavedSpots = true }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(TrikeIcons.Pin, null, tint = Teal, modifier = Modifier.size(18.dp))
+                Text(
+                    text = if (pinMode == PinMode.Pickup) "Choose pickup from saved spots"
+                    else "Choose drop-off from saved spots",
+                    color = Tk.ink,
+                    fontFamily = PaytoneOne,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "${savedSpots.size}",
+                    color = Teal,
+                    fontFamily = PaytoneOne,
+                    fontSize = 13.sp
+                )
+                Icon(TrikeIcons.ChevronRight, null, tint = Teal, modifier = Modifier.size(16.dp))
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedTextField(
+                    colors = trikeFieldColors(),
                     value = if (pinMode == PinMode.Pickup) pickupAddress else dropoffAddress,
                     onValueChange = {
                         if (pinMode == PinMode.Pickup) {
@@ -372,17 +437,17 @@ fun RequestRideScreen(
                         .align(Alignment.BottomStart)
                         .padding(start = 12.dp, bottom = 12.dp)
                         .shadow(4.dp, RoundedCornerShape(15.dp))
-                        .background(White, RoundedCornerShape(15.dp))
+                        .background(Tk.card, RoundedCornerShape(15.dp))
                         .height(30.dp)
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(TrikeIcons.Pin, null, tint = GoldDeep, modifier = Modifier.size(14.dp))
+                    Icon(TrikeIcons.Pin, null, tint = Tk.goldText, modifier = Modifier.size(14.dp))
                     Text(
                         if (pinMode == PinMode.Pickup) "Drag map or search for Pickup"
                         else "Drag map or search for Drop-off",
-                        color = Ink900,
+                        color = Tk.ink,
                         fontFamily = Nunito,
                         fontSize = 12.sp
                     )
@@ -393,8 +458,8 @@ fun RequestRideScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(White, RoundedCornerShape(24.dp))
-                    .border(1.dp, Gray200, RoundedCornerShape(24.dp))
+                    .background(Tk.card, RoundedCornerShape(24.dp))
+                    .border(1.dp, Tk.line, RoundedCornerShape(24.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -408,17 +473,17 @@ fun RequestRideScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    IconTile(TrikeIcons.Pin, TealSoft, Teal)
+                    IconTile(TrikeIcons.Pin, Tk.tealSoft, Teal)
                     Column(Modifier.weight(1f)) {
-                        Text("Pickup (A)", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
-                        Text(pickupLabel, color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+                        Text("Pickup (A)", color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
+                        Text(pickupLabel, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 14.sp)
                     }
                 }
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .height(1.dp)
-                        .background(Gray200)
+                        .background(Tk.line)
                 )
                 Row(
                     modifier = Modifier
@@ -430,10 +495,10 @@ fun RequestRideScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    IconTile(TrikeIcons.Navigation, GoldSoft, GoldDeep)
+                    IconTile(TrikeIcons.Navigation, Tk.goldSoft, Tk.goldText)
                     Column(Modifier.weight(1f)) {
-                        Text("Drop-off (B)", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
-                        Text(dropLabel, color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+                        Text("Drop-off (B)", color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
+                        Text(dropLabel, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 14.sp)
                     }
                 }
             }
@@ -442,8 +507,8 @@ fun RequestRideScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(White, RoundedCornerShape(24.dp))
-                    .border(1.dp, Gray200, RoundedCornerShape(24.dp))
+                    .background(Tk.card, RoundedCornerShape(24.dp))
+                    .border(1.dp, Tk.line, RoundedCornerShape(24.dp))
             ) {
                 Row(
                     modifier = Modifier
@@ -452,10 +517,10 @@ fun RequestRideScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    IconTile(TrikeIcons.Users, GoldSoft, GoldDeep)
+                    IconTile(TrikeIcons.Users, Tk.goldSoft, Tk.goldText)
                     Column(Modifier.weight(1f)) {
-                        Text("Passengers", color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
-                        Text("Including you", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                        Text("Passengers", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 15.sp)
+                        Text("Including you", color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
                     }
                     Stepper(count = pax, onChange = { pax = it })
                 }
@@ -464,21 +529,22 @@ fun RequestRideScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .height(1.dp)
-                        .background(Gray200)
+                        .background(Tk.line)
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable { heavy = !heavy }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    IconTile(TrikeIcons.Package, Gray100, Ink900)
+                    IconTile(TrikeIcons.Package, Tk.soft, Tk.ink)
                     Column(Modifier.weight(1f)) {
-                        Text("Heavy load (+₱9)", color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
+                        Text("Heavy load (+₱9)", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 15.sp)
                         Text(
                             "Bags, groceries, or project materials",
-                            color = Gray500,
+                            color = Tk.muted,
                             fontFamily = Nunito,
                             fontSize = 12.sp
                         )
@@ -557,6 +623,16 @@ fun RequestRideScreen(
             }
         }
     }
+
+    if (showSavedSpots) {
+        SavedSpotsDialog(
+            title = if (pinMode == PinMode.Pickup) "Choose pickup spot" else "Choose drop-off spot",
+            spots = savedSpots,
+            onPick = { useSavedSpot(it) },
+            onPinManually = { showSavedSpots = false },
+            onDismiss = { showSavedSpots = false }
+        )
+    }
 }
 
 @Composable
@@ -570,13 +646,13 @@ private fun ModeChip(
         modifier = modifier
             .height(38.dp)
             .clip(RoundedCornerShape(19.dp))
-            .background(if (selected) Ink900 else Gray100)
+            .background(if (selected) Ink900 else Tk.soft)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = if (selected) White else Gray600,
+            color = if (selected) White else Tk.sub,
             fontFamily = PaytoneOne,
             fontSize = 13.sp
         )
@@ -588,7 +664,7 @@ private fun FareCard(distanceLabel: String, baseFare: Int, surcharge: Int, total
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(GoldSoft, RoundedCornerShape(24.dp))
+            .background(Tk.goldSoft, RoundedCornerShape(24.dp))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -608,17 +684,17 @@ private fun FareCard(distanceLabel: String, baseFare: Int, surcharge: Int, total
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Total", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
-            Text("₱$total", color = GoldDeep, fontFamily = PaytoneOne, fontSize = 28.sp)
+            Text("Total", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 16.sp)
+            Text("₱$total", color = Tk.goldText, fontFamily = PaytoneOne, fontSize = 28.sp)
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(TrikeIcons.Cash, null, tint = GoldDeep, modifier = Modifier.size(16.dp))
+            Icon(TrikeIcons.Cash, null, tint = Tk.goldText, modifier = Modifier.size(16.dp))
             Text(
                 "Pay the rider in cash when you arrive.",
-                color = GoldDeep,
+                color = Tk.goldText,
                 fontFamily = Nunito,
                 fontSize = 12.sp
             )
@@ -633,8 +709,8 @@ private fun FareRow(label: String, value: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, color = Gray600, fontFamily = Nunito, fontSize = 14.sp)
-        Text(value, color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+        Text(label, color = Tk.sub, fontFamily = Nunito, fontSize = 14.sp)
+        Text(value, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 14.sp)
     }
 }
 
@@ -660,19 +736,19 @@ private fun Stepper(count: Int, onChange: (Int) -> Unit) {
             modifier = Modifier
                 .size(36.dp)
                 .clip(CircleShape)
-                .border(1.5.dp, Gray300, CircleShape)
+                .border(1.5.dp, Tk.outline, CircleShape)
                 .clickable(enabled = count > 1) { onChange(count - 1) },
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 TrikeIcons.Minus, "Less",
-                tint = if (count > 1) Ink900 else Gray300,
+                tint = if (count > 1) Tk.ink else Tk.outline,
                 modifier = Modifier.size(18.dp)
             )
         }
         Text(
             text = "$count",
-            color = Ink900,
+            color = Tk.ink,
             fontFamily = PaytoneOne,
             fontSize = 18.sp,
             modifier = Modifier.width(14.dp)
@@ -681,7 +757,7 @@ private fun Stepper(count: Int, onChange: (Int) -> Unit) {
             modifier = Modifier
                 .size(36.dp)
                 .clip(CircleShape)
-                .background(if (count < MAX_PASSENGERS) Teal else Gray300)
+                .background(if (count < MAX_PASSENGERS) Teal else Tk.outline)
                 .clickable(enabled = count < MAX_PASSENGERS) { onChange(count + 1) },
             contentAlignment = Alignment.Center
         ) {
@@ -692,5 +768,5 @@ private fun Stepper(count: Int, onChange: (Int) -> Unit) {
 
 @Composable
 private fun Toggle(on: Boolean, onChange: (Boolean) -> Unit) {
-    SlideSwitch(checked = on, onCheckedChange = onChange)
+    SlideSwitch(checked = on, onCheckedChange = onChange, tapToToggle = true)
 }

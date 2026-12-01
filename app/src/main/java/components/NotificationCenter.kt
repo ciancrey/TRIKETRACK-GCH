@@ -47,6 +47,7 @@ import androidx.core.content.ContextCompat
 import com.batstate.triketrack.data.AppNotification
 import com.batstate.triketrack.data.NotificationKind
 import com.batstate.triketrack.data.NotificationRepo
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gray100
 import com.batstate.triketrack.ui.theme.Gray200
@@ -111,11 +112,11 @@ fun NotificationBell(
     Box(
         modifier = modifier
             .size(44.dp)
-            .background(Gray100, CircleShape)
+            .background(Tk.soft, CircleShape)
             .clickable { open = true },
         contentAlignment = Alignment.Center
     ) {
-        Icon(TrikeIcons.Bell, "Notifications", tint = Ink900, modifier = Modifier.size(20.dp))
+        Icon(TrikeIcons.Bell, "Notifications", tint = Tk.ink, modifier = Modifier.size(20.dp))
         if (hasUnread) {
             Box(
                 Modifier
@@ -123,7 +124,7 @@ fun NotificationBell(
                     .padding(top = 9.dp, end = 10.dp)
                     .size(10.dp)
                     .background(Danger, CircleShape)
-                    .border(1.5.dp, Gray100, CircleShape)
+                    .border(1.5.dp, Tk.soft, CircleShape)
             )
         }
     }
@@ -158,7 +159,7 @@ private fun NotificationSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = White,
+        containerColor = Tk.card,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
@@ -175,7 +176,7 @@ private fun NotificationSheet(
             ) {
                 Text(
                     "Notifications",
-                    color = Ink900,
+                    color = Tk.ink,
                     fontFamily = PaytoneOne,
                     fontSize = 20.sp,
                     modifier = Modifier.weight(1f)
@@ -205,15 +206,15 @@ private fun NotificationSheet(
                     Box(
                         Modifier
                             .size(56.dp)
-                            .background(Gray100, CircleShape),
+                            .background(Tk.soft, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(TrikeIcons.Bell, null, tint = Gray500, modifier = Modifier.size(24.dp))
+                        Icon(TrikeIcons.Bell, null, tint = Tk.muted, modifier = Modifier.size(24.dp))
                     }
-                    Text("No notifications yet", color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
+                    Text("No notifications yet", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 15.sp)
                     Text(
                         "Updates about your rides will show up here.",
-                        color = Gray500,
+                        color = Tk.muted,
                         fontFamily = Nunito,
                         fontSize = 13.sp
                     )
@@ -248,16 +249,16 @@ private fun NotificationRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (unread) accentSoft else White, RoundedCornerShape(18.dp))
-            .border(1.dp, if (unread) Color.Transparent else Gray200, RoundedCornerShape(18.dp))
+            .background(if (unread) accentSoft else Tk.card, RoundedCornerShape(18.dp))
+            .border(1.dp, if (unread) Color.Transparent else Tk.line, RoundedCornerShape(18.dp))
             .padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             Modifier
                 .size(40.dp)
-                .background(White, CircleShape)
-                .border(1.dp, Gray200, CircleShape),
+                .background(Tk.card, CircleShape)
+                .border(1.dp, Tk.line, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp))
@@ -266,14 +267,14 @@ private fun NotificationRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     item.title,
-                    color = Ink900,
+                    color = Tk.ink,
                     fontFamily = PaytoneOne,
                     fontSize = 14.sp,
                     modifier = Modifier.weight(1f)
                 )
-                Text(relativeTime(item.timeMillis), color = Gray500, fontFamily = Nunito, fontSize = 11.sp)
+                Text(relativeTime(item.timeMillis), color = Tk.muted, fontFamily = Nunito, fontSize = 11.sp)
             }
-            Text(item.body, color = Gray600, fontFamily = Nunito, fontSize = 13.sp, lineHeight = 18.sp)
+            Text(item.body, color = Tk.sub, fontFamily = Nunito, fontSize = 13.sp, lineHeight = 18.sp)
         }
         if (unread) {
             Box(

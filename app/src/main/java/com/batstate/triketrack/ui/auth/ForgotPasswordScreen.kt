@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.batstate.triketrack.data.AuthRepo
 import com.batstate.triketrack.data.RideRepo
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
@@ -99,10 +100,11 @@ fun ForgotPasswordScreen(
     val scope = rememberCoroutineScope()
 
     val view = LocalView.current
-    DisposableEffect(Unit) {
+    val darkUi = Tk.isDark
+    DisposableEffect(darkUi) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightStatusBars = !darkUi
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
@@ -149,7 +151,7 @@ fun ForgotPasswordScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(White)
+            .background(Tk.bg)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
@@ -159,11 +161,11 @@ fun ForgotPasswordScreen(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .background(Gray100, CircleShape)
+                .background(Tk.soft, CircleShape)
                 .clickable { if (step == ResetStep.Code) step = ResetStep.Email else onBack() },
             contentAlignment = Alignment.Center
         ) {
-            Icon(TrikeIcons.ChevronLeft, "Back", tint = Ink900, modifier = Modifier.size(22.dp))
+            Icon(TrikeIcons.ChevronLeft, "Back", tint = Tk.ink, modifier = Modifier.size(22.dp))
         }
 
         Spacer(Modifier.height(24.dp))
@@ -174,7 +176,7 @@ fun ForgotPasswordScreen(
                 ResetStep.Code -> "Set a new password"
                 ResetStep.Done -> "Password updated"
             },
-            color = Ink900,
+            color = Tk.ink,
             fontFamily = PaytoneOne,
             fontSize = 28.sp,
             lineHeight = 35.sp
@@ -186,7 +188,7 @@ fun ForgotPasswordScreen(
                 ResetStep.Code -> "Enter the code we emailed you, then choose a new password."
                 ResetStep.Done -> "You can now log in with your new password."
             },
-            color = Gray600,
+            color = Tk.sub,
             fontFamily = Nunito,
             fontSize = 14.sp,
             lineHeight = 21.sp
@@ -201,10 +203,10 @@ fun ForgotPasswordScreen(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Signed up with a mobile number?", color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+                Text("Signed up with a mobile number?", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 14.sp)
                 Text(
                     "SMS reset isn't available yet. Contact the TrikeTrack admin to reset your rider password.",
-                    color = Gray600,
+                    color = Tk.sub,
                     fontFamily = Nunito,
                     fontSize = 13.sp,
                     lineHeight = 19.sp
@@ -279,7 +281,7 @@ fun ForgotPasswordScreen(
 
         info?.let {
             Spacer(Modifier.height(16.dp))
-            Text(it, color = Gray600, fontFamily = Nunito, fontSize = 13.sp, lineHeight = 19.sp)
+            Text(it, color = Tk.sub, fontFamily = Nunito, fontSize = 13.sp, lineHeight = 19.sp)
         }
         error?.let {
             Spacer(Modifier.height(16.dp))
@@ -335,7 +337,7 @@ private fun ResetField(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = label,
-            color = Gray600,
+            color = Tk.sub,
             fontFamily = Nunito,
             fontWeight = FontWeight.Medium,
             fontSize = 12.sp
@@ -344,7 +346,7 @@ private fun ResetField(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
-                .background(if (focused) White else Gray100, RoundedCornerShape(16.dp))
+                .background(if (focused) Tk.card else Tk.soft, RoundedCornerShape(16.dp))
                 .then(
                     if (focused) Modifier.border(1.5.dp, accent, RoundedCornerShape(16.dp))
                     else Modifier
@@ -356,14 +358,14 @@ private fun ResetField(
             Icon(
                 imageVector = leading,
                 contentDescription = null,
-                tint = if (focused) accent else Gray500,
+                tint = if (focused) accent else Tk.muted,
                 modifier = Modifier.size(20.dp)
             )
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                textStyle = TextStyle(fontFamily = Nunito, fontSize = 14.sp, color = Ink900),
+                textStyle = TextStyle(fontFamily = Nunito, fontSize = 14.sp, color = Tk.ink),
                 cursorBrush = SolidColor(accent),
                 visualTransformation = if (isPassword && !visible) PasswordVisualTransformation()
                 else VisualTransformation.None,
@@ -374,7 +376,7 @@ private fun ResetField(
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (value.isEmpty()) {
-                            Text(placeholder, color = Gray500, fontFamily = Nunito, fontSize = 14.sp)
+                            Text(placeholder, color = Tk.muted, fontFamily = Nunito, fontSize = 14.sp)
                         }
                         inner()
                     }
@@ -384,7 +386,7 @@ private fun ResetField(
                 Icon(
                     imageVector = TrikeIcons.Eye,
                     contentDescription = "Show password",
-                    tint = if (visible) accent else Ink900,
+                    tint = if (visible) accent else Tk.ink,
                     modifier = Modifier
                         .size(20.dp)
                         .clickable { visible = !visible }

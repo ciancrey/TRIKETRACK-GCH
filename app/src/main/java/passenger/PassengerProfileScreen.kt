@@ -59,12 +59,16 @@ import com.batstate.triketrack.data.SettingsRepo
 import com.batstate.triketrack.data.UserRepo
 import com.batstate.triketrack.data.UserSettings
 import com.batstate.triketrack.data.supabase
+import com.batstate.triketrack.ui.components.DarkModeRow
+import com.batstate.triketrack.ui.components.trikeFieldColors
 import com.batstate.triketrack.ui.components.MapGeo
 import com.batstate.triketrack.ui.components.OsmGchMap
 import com.batstate.triketrack.ui.components.OsmPin
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.NavIsland
+import com.batstate.triketrack.ui.components.EditableAvatar
 import com.batstate.triketrack.ui.components.NavTab
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.Gray100
@@ -104,10 +108,11 @@ fun PassengerProfileScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val view = LocalView.current
-    DisposableEffect(Unit) {
+    val darkUi = Tk.isDark
+    DisposableEffect(darkUi) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightStatusBars = !darkUi
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
@@ -196,7 +201,7 @@ fun PassengerProfileScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(White)
+            .background(Tk.bg)
     ) {
         Column(
             modifier = Modifier
@@ -213,16 +218,16 @@ fun PassengerProfileScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("Profile", color = Ink900, fontFamily = PaytoneOne, fontSize = 28.sp)
+                Text("Profile", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 28.sp)
                 Box(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(Gray100)
+                        .background(Tk.soft)
                         .clickable { openEditProfile() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(TrikeIcons.Edit, "Edit profile", tint = Ink900, modifier = Modifier.size(20.dp))
+                    Icon(TrikeIcons.Edit, "Edit profile", tint = Tk.ink, modifier = Modifier.size(20.dp))
                 }
             }
 
@@ -239,14 +244,29 @@ fun PassengerProfileScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .background(Teal, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(me?.initials ?: "", color = White, fontFamily = PaytoneOne, fontSize = 22.sp)
-                    }
+                    EditableAvatar(
+                        avatarUrl = me?.avatarUrl,
+                        initials = me?.initials ?: "",
+                        background = Teal,
+                        initialsColor = White,
+                        badgeColor = TealSoft,
+                        badgeIconTint = Teal,
+                        onUpload = { bytes ->
+                            runCatching { UserRepo.uploadAvatar(bytes) }
+                                .fold(
+                                    onSuccess = { me = it; statusMessage = null; null },
+                                    onFailure = { RideRepo.cleanError(it, "Couldn't upload the photo.") }
+                                )
+                        },
+                        onRemove = {
+                            runCatching { UserRepo.removeAvatar() }
+                                .fold(
+                                    onSuccess = { me = it; null },
+                                    onFailure = { RideRepo.cleanError(it, "Couldn't remove the photo.") }
+                                )
+                        },
+                        onError = { statusMessage = it }
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(me?.fullName ?: "", color = White, fontFamily = PaytoneOne, fontSize = 20.sp)
                         Text(
@@ -259,15 +279,15 @@ fun PassengerProfileScreen(
                             modifier = Modifier
                                 .padding(top = 4.dp)
                                 .height(30.dp)
-                                .background(TealSoft, RoundedCornerShape(15.dp))
+                                .background(Tk.tealSoft, RoundedCornerShape(15.dp))
                                 .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(TrikeIcons.Users, null, tint = TealDeep, modifier = Modifier.size(14.dp))
+                            Icon(TrikeIcons.Users, null, tint = Tk.tealText, modifier = Modifier.size(14.dp))
                             Text(
                                 "Passenger",
-                                color = TealDeep,
+                                color = Tk.tealText,
                                 fontFamily = Nunito,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 12.sp
@@ -320,6 +340,12 @@ fun PassengerProfileScreen(
                 )
             }
 
+            // APPEARANCE
+            SectionLabel("APPEARANCE")
+            MenuCard {
+                DarkModeRow(accent = Teal)
+            }
+
             // SUPPORT
             SectionLabel("SUPPORT")
             MenuCard {
@@ -337,7 +363,7 @@ fun PassengerProfileScreen(
                     .fillMaxWidth()
                     .height(56.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .border(1.5.dp, Gray300, RoundedCornerShape(28.dp))
+                    .border(1.5.dp, Tk.outline, RoundedCornerShape(28.dp))
                     .clickable {
                         scope.launch {
                             runCatching { AuthRepo.signOut() }
@@ -354,7 +380,7 @@ fun PassengerProfileScreen(
             Spacer(Modifier.height(16.dp))
             Text(
                 text = "TrikeTrack Batangas · v1.0",
-                color = Gray500,
+                color = Tk.muted,
                 fontFamily = Nunito,
                 fontSize = 12.sp,
                 textAlign = TextAlign.Center,
@@ -379,11 +405,15 @@ fun PassengerProfileScreen(
     // ───── Edit Profile Dialog ─────
     if (showEditProfile) {
         AlertDialog(
+            containerColor = Tk.card,
+            titleContentColor = Tk.ink,
+            textContentColor = Tk.ink,
             onDismissRequest = { if (!savingProfile) showEditProfile = false },
-            title = { Text("Edit profile", fontFamily = PaytoneOne, color = Ink900) },
+            title = { Text("Edit profile", fontFamily = PaytoneOne, color = Tk.ink) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
+                        colors = trikeFieldColors(),
                         value = editName,
                         onValueChange = { editName = it },
                         label = { Text("Full name") },
@@ -391,6 +421,7 @@ fun PassengerProfileScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
+                        colors = trikeFieldColors(),
                         value = editPhone,
                         onValueChange = { editPhone = it },
                         label = { Text("Mobile number") },
@@ -421,7 +452,7 @@ fun PassengerProfileScreen(
             },
             dismissButton = {
                 TextButton(enabled = !savingProfile, onClick = { showEditProfile = false }) {
-                    Text("Cancel", color = Gray500)
+                    Text("Cancel", color = Tk.muted)
                 }
             }
         )
@@ -430,8 +461,11 @@ fun PassengerProfileScreen(
     // ───── Saved Pickup Spots Dialog ─────
     if (showSavedSpots) {
         AlertDialog(
+            containerColor = Tk.card,
+            titleContentColor = Tk.ink,
+            textContentColor = Tk.ink,
             onDismissRequest = { if (!savingSpot) showSavedSpots = false },
-            title = { Text("Saved pickup spots", fontFamily = PaytoneOne, color = Ink900) },
+            title = { Text("Saved pickup spots", fontFamily = PaytoneOne, color = Tk.ink) },
             text = {
                 Column(
                     modifier = Modifier
@@ -440,28 +474,28 @@ fun PassengerProfileScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (savedSpots.isEmpty()) {
-                        Text("No saved spots yet. Add one below.", color = Gray500, fontFamily = Nunito, fontSize = 13.sp)
+                        Text("No saved spots yet. Add one below.", color = Tk.muted, fontFamily = Nunito, fontSize = 13.sp)
                     } else {
                         savedSpots.forEach { spot ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(Gray100, RoundedCornerShape(12.dp))
+                                    .background(Tk.soft, RoundedCornerShape(12.dp))
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(spot.label, color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+                                    Text(spot.label, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 14.sp)
                                     if (spot.isDefault) {
                                         Text("Default pickup", color = Teal, fontFamily = Nunito, fontSize = 11.sp)
                                     }
                                     if (!spot.addressNote.isNullOrBlank()) {
-                                        Text(spot.addressNote, color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                                        Text(spot.addressNote, color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
                                     }
                                     Text(
                                         String.format("%.5f, %.5f", spot.lat, spot.lng),
-                                        color = Gray500,
+                                        color = Tk.muted,
                                         fontFamily = Nunito,
                                         fontSize = 11.sp
                                     )
@@ -543,6 +577,7 @@ fun PassengerProfileScreen(
                     }
 
                     OutlinedTextField(
+                        colors = trikeFieldColors(),
                         value = newSpotLabel,
                         onValueChange = { newSpotLabel = it },
                         label = { Text(if (editingSpotId == null) "New spot name (e.g. Home, Dorm)" else "Spot name") },
@@ -554,6 +589,7 @@ fun PassengerProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedTextField(
+                            colors = trikeFieldColors(),
                             value = newSpotSearch,
                             onValueChange = {
                                 newSpotSearch = it
@@ -572,6 +608,7 @@ fun PassengerProfileScreen(
                         }
                     }
                     OutlinedTextField(
+                        colors = trikeFieldColors(),
                         value = newSpotNote,
                         onValueChange = { newSpotNote = it },
                         label = { Text("Street / landmark (optional)") },
@@ -580,7 +617,7 @@ fun PassengerProfileScreen(
                     )
                     Text(
                         "Search for an address or drag the map to set the pin.",
-                        color = Gray500,
+                        color = Tk.muted,
                         fontFamily = Nunito,
                         fontSize = 12.sp
                     )
@@ -682,7 +719,7 @@ fun PassengerProfileScreen(
             },
             dismissButton = {
                 TextButton(enabled = !savingSpot, onClick = { showSavedSpots = false }) {
-                    Text("Done", color = Gray500)
+                    Text("Done", color = Tk.muted)
                 }
             }
         )
@@ -706,7 +743,7 @@ private fun SectionLabel(text: String) {
     Spacer(Modifier.height(24.dp))
     Text(
         text = text,
-        color = Gray500,
+        color = Tk.muted,
         fontFamily = Nunito,
         fontWeight = FontWeight.Bold,
         fontSize = 12.sp,
@@ -721,8 +758,8 @@ private fun MenuCard(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(White, shape)
-            .border(1.dp, Gray200, shape)
+            .background(Tk.card, shape)
+            .border(1.dp, Tk.line, shape)
             .padding(vertical = 4.dp)
     ) {
         content()
@@ -734,10 +771,10 @@ private fun RowIcon(icon: ImageVector) {
     Box(
         modifier = Modifier
             .size(40.dp)
-            .background(Gray100, RoundedCornerShape(12.dp)),
+            .background(Tk.soft, RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, null, tint = Ink900, modifier = Modifier.size(20.dp))
+        Icon(icon, null, tint = Tk.ink, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -759,14 +796,14 @@ private fun NavRow(
         RowIcon(icon)
         Text(
             text = label,
-            color = Ink900,
+            color = Tk.ink,
             fontFamily = Nunito,
             fontSize = 15.sp,
             modifier = Modifier.weight(1f)
         )
         if (value != null) {
-            Text(value, color = Gray500, fontFamily = Nunito, fontSize = 14.sp)
+            Text(value, color = Tk.muted, fontFamily = Nunito, fontSize = 14.sp)
         }
-        Icon(TrikeIcons.ChevronRight, null, tint = Gray500, modifier = Modifier.size(18.dp))
+        Icon(TrikeIcons.ChevronRight, null, tint = Tk.muted, modifier = Modifier.size(18.dp))
     }
 }

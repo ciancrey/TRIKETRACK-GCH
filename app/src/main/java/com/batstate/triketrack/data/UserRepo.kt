@@ -3,6 +3,7 @@ package com.batstate.triketrack.data
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.storage.storage
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNull
@@ -14,7 +15,8 @@ private data class ProfileData(
     @SerialName("full_name") val fullName: String,
     val phone: String? = null,
     val role: String,
-    @SerialName("created_at") val createdAt: String? = null
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null
 )
 
 @Serializable
@@ -32,7 +34,8 @@ data class MyProfile(
     val bodyNo: String,
     val verified: Boolean,
     val since: String,
-    val email: String = ""
+    val email: String = "",
+    val avatarUrl: String? = null
 ) {
     val firstName: String
         get() = fullName.trim().split(" ").firstOrNull().orEmpty()
@@ -77,7 +80,8 @@ object UserRepo {
             bodyNo = bodyNo,
             verified = verified,
             since = p.createdAt?.take(7).orEmpty(),
-            email = user.email.orEmpty()
+            email = user.email.orEmpty(),
+            avatarUrl = p.avatarUrl
         )
     }
 
@@ -93,6 +97,33 @@ object UserRepo {
             set("full_name", cleanName)
             set("phone", phone.trim().ifBlank { null })
         }) {
+            filter { eq("id", uid) }
+        }
+        return me()
+    }
+
+    /**
+     * Uploads a profile photo (JPEG bytes) to the "avatars" bucket and saves its URL.
+     * Returns the refreshed profile.
+     */
+    suspend fun uploadAvatar(jpegBytes: ByteArray): MyProfile {
+        val uid = supabase.auth.currentUserOrNull()?.id ?: error("Not signed in")
+        val path = "$uid/avatar.jpg"
+        val bucket = supabase.storage.from("avatars")
+        bucket.upload(path, jpegBytes) { upsert = true }
+        // Add a version so phones don't keep showing the old cached photo
+        val url = bucket.publicUrl(path) + "?v=" + System.currentTimeMillis()
+        supabase.from("profiles").update({ set("avatar_url", url) }) {
+            filter { eq("id", uid) }
+        }
+        return me()
+    }
+
+    /** Removes the profile photo and goes back to initials. */
+    suspend fun removeAvatar(): MyProfile {
+        val uid = supabase.auth.currentUserOrNull()?.id ?: error("Not signed in")
+        runCatching { supabase.storage.from("avatars").delete("$uid/avatar.jpg") }
+        supabase.from("profiles").update({ set<String?>("avatar_url", null) }) {
             filter { eq("id", uid) }
         }
         return me()

@@ -46,6 +46,7 @@ import com.batstate.triketrack.data.RiderEarningsSummary
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.NavIsland
 import com.batstate.triketrack.ui.components.NavTab
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
 import com.batstate.triketrack.ui.theme.GoldSoft
@@ -86,10 +87,11 @@ fun EarningsScreen(
     onNavigate: (NavTab) -> Unit = {}
 ) {
     val view = LocalView.current
-    DisposableEffect(Unit) {
+    val darkUi = Tk.isDark
+    DisposableEffect(darkUi) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightStatusBars = !darkUi
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
@@ -121,7 +123,7 @@ fun EarningsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(White)
+            .background(Tk.bg)
     ) {
         Column(
             modifier = Modifier
@@ -145,7 +147,7 @@ fun EarningsScreen(
                 )
                 Text(
                     "Earnings",
-                    color = Ink900,
+                    color = Tk.ink,
                     fontFamily = PaytoneOne,
                     fontSize = 18.sp,
                     modifier = Modifier.align(Alignment.Center)
@@ -173,7 +175,7 @@ fun EarningsScreen(
                     ) {
                         Text(
                             text = label,
-                            color = if (selected) GoldDeep else Gray500,
+                            color = if (selected) Tk.goldText else Tk.muted,
                             fontFamily = PaytoneOne,
                             fontSize = 12.sp,
                             letterSpacing = 1.sp,
@@ -183,7 +185,7 @@ fun EarningsScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .height(3.dp)
-                                .background(if (selected) Gold else Gray200)
+                                .background(if (selected) Gold else Tk.line)
                         )
                     }
                 }
@@ -202,7 +204,7 @@ fun EarningsScreen(
                         else -> refDate.minusMonths(1)
                     }
                 }
-                Text(dateLabel, color = Gray600, fontFamily = Nunito, fontSize = 15.sp)
+                Text(dateLabel, color = Tk.sub, fontFamily = Nunito, fontSize = 15.sp)
                 SmallCircle(TrikeIcons.ChevronRight, "Next") {
                     val today = LocalDate.now(earningsZone)
                     val candidate = when (period) {
@@ -223,7 +225,7 @@ fun EarningsScreen(
                 Text(
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(color = Gold)) { append("₱") }
-                        withStyle(SpanStyle(color = Ink900)) { append("%,d".format(summary.net)) }
+                        withStyle(SpanStyle(color = Tk.ink)) { append("%,d".format(summary.net)) }
                     },
                     fontFamily = PaytoneOne,
                     fontSize = 52.sp,
@@ -231,7 +233,7 @@ fun EarningsScreen(
                 )
                 Text(
                     if (loading) "Loading earnings…" else "Net earnings · ${summary.passengers} passengers",
-                    color = Gray500,
+                    color = Tk.muted,
                     fontFamily = Nunito,
                     fontSize = 14.sp
                 )
@@ -242,8 +244,8 @@ fun EarningsScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(White, chartShape)
-                    .border(1.dp, Gray200, chartShape)
+                    .background(Tk.card, chartShape)
+                    .border(1.dp, Tk.line, chartShape)
                     .padding(horizontal = 20.dp, vertical = 20.dp)
             ) {
                 BarChart(bars, highlightIndex)
@@ -260,7 +262,7 @@ fun EarningsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Gray100, RoundedCornerShape(24.dp))
+                    .background(Tk.soft, RoundedCornerShape(24.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -271,24 +273,24 @@ fun EarningsScreen(
                     Modifier
                         .fillMaxWidth()
                         .height(1.dp)
-                        .background(Gray300)
+                        .background(Tk.outline)
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Net earnings", color = GoldDeep, fontFamily = PaytoneOne, fontSize = 16.sp)
-                    Text(peso(summary.net), color = GoldDeep, fontFamily = PaytoneOne, fontSize = 18.sp)
+                    Text("Net earnings", color = Tk.goldText, fontFamily = PaytoneOne, fontSize = 16.sp)
+                    Text(peso(summary.net), color = Tk.goldText, fontFamily = PaytoneOne, fontSize = 18.sp)
                 }
             }
 
             // Breakdown list
-            Text(breakdownTitle, color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+            Text(breakdownTitle, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 16.sp)
             if (items.isEmpty()) {
                 Text(
                     "No completed trips in this period.",
-                    color = Gray500,
+                    color = Tk.muted,
                     fontFamily = Nunito,
                     fontSize = 14.sp
                 )
@@ -297,8 +299,8 @@ fun EarningsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(White, listShape)
-                        .border(1.dp, Gray200, listShape)
+                        .background(Tk.card, listShape)
+                        .border(1.dp, Tk.line, listShape)
                 ) {
                     items.forEachIndexed { index, item ->
                         Row(
@@ -311,21 +313,21 @@ fun EarningsScreen(
                             Box(
                                 modifier = Modifier
                                     .size(40.dp)
-                                    .background(GoldSoft, RoundedCornerShape(12.dp)),
+                                    .background(Tk.goldSoft, RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = if (tab == 0) TrikeIcons.Clock else TrikeIcons.Calendar,
                                     contentDescription = null,
-                                    tint = GoldDeep,
+                                    tint = Tk.goldText,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                             Column(Modifier.weight(1f)) {
-                                Text(item.title, color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
-                                Text(item.sub, color = Gray500, fontFamily = Nunito, fontSize = 13.sp)
+                                Text(item.title, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 15.sp)
+                                Text(item.sub, color = Tk.muted, fontFamily = Nunito, fontSize = 13.sp)
                             }
-                            Text(peso(item.amount), color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+                            Text(peso(item.amount), color = Tk.ink, fontFamily = PaytoneOne, fontSize = 16.sp)
                         }
                         if (index < items.lastIndex) {
                             Box(
@@ -333,7 +335,7 @@ fun EarningsScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = 14.dp)
                                     .height(1.dp)
-                                    .background(Gray200)
+                                    .background(Tk.line)
                             )
                         }
                     }
@@ -474,7 +476,7 @@ private fun BarChart(bars: List<Bar>, highlight: Int) {
                         .background(if (isTop) Gold else TealDeep)
                 )
                 Spacer(Modifier.height(10.dp))
-                Text(bar.label, color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                Text(bar.label, color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
             }
         }
     }
@@ -490,11 +492,11 @@ private fun CircleButton(
     Box(
         modifier = modifier
             .size(44.dp)
-            .background(Gray100, CircleShape)
+            .background(Tk.soft, CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, description, tint = Ink900, modifier = Modifier.size(22.dp))
+        Icon(icon, description, tint = Tk.ink, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -507,11 +509,11 @@ private fun SmallCircle(
     Box(
         modifier = Modifier
             .size(36.dp)
-            .background(Gray100, CircleShape)
+            .background(Tk.soft, CircleShape)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, description, tint = Ink900, modifier = Modifier.size(18.dp))
+        Icon(icon, description, tint = Tk.ink, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -519,11 +521,11 @@ private fun SmallCircle(
 private fun StatBox(value: String, label: String, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
-            .background(Gray100, RoundedCornerShape(16.dp))
+            .background(Tk.soft, RoundedCornerShape(16.dp))
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        Text(value, color = Ink900, fontFamily = PaytoneOne, fontSize = 20.sp)
-        Text(label, color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+        Text(value, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 20.sp)
+        Text(label, color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
     }
 }
 
@@ -534,7 +536,7 @@ private fun FareLine(label: String, value: String) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, color = Gray600, fontFamily = Nunito, fontSize = 14.sp)
-        Text(value, color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+        Text(label, color = Tk.sub, fontFamily = Nunito, fontSize = 14.sp)
+        Text(value, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 14.sp)
     }
 }

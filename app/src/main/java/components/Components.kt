@@ -38,6 +38,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.batstate.triketrack.data.supabase
+import com.batstate.triketrack.ui.theme.Tk
+import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.Gray300
 import com.batstate.triketrack.ui.theme.Gray500
@@ -122,14 +124,26 @@ fun NavIsland(active: NavTab, onSelect: (NavTab) -> Unit = {}) {
     }
 }
 
+/**
+ * Round connection indicator next to the nav bar.
+ * Shows WiFi / 4G / 5G / Data / Off, with a ring that fills and changes color with signal
+ * strength (teal = good, gold = fair, red = weak or offline). Tap for details.
+ */
 @Composable
-fun ConnectionBubble(label: String = "4G", onClick: () -> Unit = {}) {
+fun ConnectionBubble(label: String? = null, onClick: (() -> Unit)? = null) {
+    var permissionVersion by rememberPermissionVersion()
+    val status by rememberNetStatus(permissionVersion)
+    var showDetails by remember { mutableStateOf(false) }
+    val text = label ?: status.label
+    val ringColor = status.color()
+    val sweep = if (status.type == NetType.None) 0f else (status.level.coerceIn(1, 4) / 4f) * 360f
+
     Box(
         modifier = Modifier
             .size(64.dp)
             .shadow(12.dp, CircleShape)
             .background(Ink900, CircleShape)
-            .clickable { onClick() },
+            .clickable { if (onClick != null) onClick() else showDetails = true },
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.size(46.dp)) {
@@ -137,9 +151,24 @@ fun ConnectionBubble(label: String = "4G", onClick: () -> Unit = {}) {
             val arcSize = Size(size.width - stroke, size.height - stroke)
             val topLeft = Offset(stroke / 2, stroke / 2)
             drawArc(Color.White.copy(alpha = 0.15f), 0f, 360f, false, topLeft, arcSize, style = Stroke(stroke))
-            drawArc(TealLight, -90f, 270f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            if (sweep > 0f) {
+                drawArc(ringColor, -90f, sweep, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            }
         }
-        Text(label, color = White, fontFamily = PaytoneOne, fontSize = 13.sp)
+        Text(
+            text,
+            color = if (status.type == NetType.None) Danger else White,
+            fontFamily = PaytoneOne,
+            fontSize = if (text.length > 3) 11.sp else 13.sp
+        )
+    }
+
+    if (showDetails) {
+        ConnectionDetailsDialog(
+            status = status,
+            onDismiss = { showDetails = false },
+            onPermissionGranted = { permissionVersion += 1 }
+        )
     }
 }
 
@@ -230,7 +259,7 @@ fun WeatherStrip(modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text("Hourly forecast", color = White, fontFamily = PaytoneOne, fontSize = 13.sp)
-                Text("Today", color = Gray500, fontFamily = Nunito, fontSize = 11.sp)
+                Text("Today", color = Tk.muted, fontFamily = Nunito, fontSize = 11.sp)
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,

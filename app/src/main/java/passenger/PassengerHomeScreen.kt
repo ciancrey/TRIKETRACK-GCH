@@ -58,6 +58,7 @@ import com.batstate.triketrack.ui.components.OsmGchMap
 import com.batstate.triketrack.ui.components.OsmPin
 import com.batstate.triketrack.ui.components.PlateTag
 import com.batstate.triketrack.ui.components.WeatherStrip
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.Gray100
 import com.batstate.triketrack.ui.theme.Gray200
@@ -68,6 +69,8 @@ import com.batstate.triketrack.ui.theme.Ink900
 import com.batstate.triketrack.ui.theme.Nunito
 import com.batstate.triketrack.ui.theme.PaytoneOne
 import com.batstate.triketrack.ui.components.NotificationBell
+import com.batstate.triketrack.ui.components.ThemeToggle
+import com.batstate.triketrack.ui.components.SavedSpotsDialog
 import com.batstate.triketrack.ui.theme.Teal
 import com.batstate.triketrack.ui.theme.TealDeep
 import com.batstate.triketrack.ui.theme.TealSoft
@@ -106,10 +109,11 @@ fun PassengerHomeScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    DisposableEffect(Unit) {
+    val darkUi = Tk.isDark
+    DisposableEffect(darkUi) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightStatusBars = !darkUi
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
@@ -178,7 +182,7 @@ fun PassengerHomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(White)
+            .background(Tk.bg)
     ) {
         Column(
             modifier = Modifier
@@ -222,8 +226,8 @@ fun PassengerHomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Weather in GCH", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
-                    Text("Batangas City", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                    Text("Weather in GCH", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 16.sp)
+                    Text("Batangas City", color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
                 }
                 WeatherStrip()
             }
@@ -275,11 +279,14 @@ private fun HomeHeader(name: String, initials: String) {
                 Text(initials, color = White, fontFamily = PaytoneOne, fontSize = 15.sp)
             }
             Column {
-                Text("Welcome back,", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
-                Text(name, color = Ink900, fontFamily = PaytoneOne, fontSize = 18.sp)
+                Text("Welcome back,", color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
+                Text(name, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 18.sp)
             }
         }
-        NotificationBell(role = "passenger", accent = Teal, accentSoft = TealSoft)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ThemeToggle()
+            NotificationBell(role = "passenger", accent = Teal, accentSoft = Tk.tealSoft)
+        }
     }
 }
 
@@ -294,42 +301,46 @@ private fun PickupCard(
     onSpotSelect: (SavedSpot) -> Unit,
     onRequestRide: () -> Unit
 ) {
+    var showSpots by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(24.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .shadow(10.dp, shape, spotColor = Ink900.copy(alpha = 0.25f))
-            .background(White, shape)
-            .border(1.dp, Gray200, shape)
+            .background(Tk.card, shape)
+            .border(1.dp, Tk.line, shape)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable { showSpots = true },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .background(TealSoft, RoundedCornerShape(12.dp)),
+                    .background(Tk.tealSoft, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(TrikeIcons.Pin, null, tint = Teal, modifier = Modifier.size(20.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text("Pickup point", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                Text("Pickup point", color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
                 Text(
                     spot?.label ?: if (loading) "Loading saved spots…" else "No saved pickup spot",
-                    color = Ink900,
+                    color = Tk.ink,
                     fontFamily = PaytoneOne,
                     fontSize = 15.sp
                 )
                 spot?.addressNote?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                    Text(it, color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
                 }
             }
-            Icon(TrikeIcons.ChevronDown, null, tint = Gray500, modifier = Modifier.size(20.dp))
+            Icon(TrikeIcons.ChevronDown, null, tint = Tk.muted, modifier = Modifier.size(20.dp))
         }
 
         if (savedSpots.isNotEmpty()) {
@@ -346,11 +357,11 @@ private fun PickupCard(
                 }
             }
         } else if (error != null) {
-            Text(error, color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+            Text(error, color = Tk.muted, fontFamily = Nunito, fontSize = 12.sp)
         } else if (!loading) {
             Text(
                 "Add a pickup spot from your Profile to request a ride.",
-                color = Gray500,
+                color = Tk.muted,
                 fontFamily = Nunito,
                 fontSize = 12.sp
             )
@@ -361,7 +372,7 @@ private fun PickupCard(
                 .fillMaxWidth()
                 .height(56.dp)
                 .clip(RoundedCornerShape(28.dp))
-                .background(if (spot != null) Teal else Gray200)
+                .background(if (spot != null) Teal else Tk.line)
                 .clickable(enabled = spot != null) { onRequestRide() },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
@@ -369,6 +380,24 @@ private fun PickupCard(
             Icon(TrikeIcons.Send, null, tint = White, modifier = Modifier.size(20.dp))
             Text("Request a ride", color = White, fontFamily = PaytoneOne, fontSize = 16.sp)
         }
+    }
+
+    // Popup: pick a saved spot -> it becomes the pickup and is pinned on the map
+    if (showSpots) {
+        SavedSpotsDialog(
+            title = "Choose pickup spot",
+            spots = savedSpots,
+            onPick = {
+                onSpotSelect(it)
+                showSpots = false
+            },
+            onPinManually = {
+                showSpots = false
+                spot?.let { onRequestRide() }
+            },
+            onDismiss = { showSpots = false },
+            manualLabel = if (spot != null) "Pin a different spot on the map" else "Close"
+        )
     }
 }
 
@@ -383,7 +412,7 @@ private fun SpotChip(
         modifier = Modifier
             .height(30.dp)
             .clip(RoundedCornerShape(15.dp))
-            .background(if (selected) TealSoft else Gray100)
+            .background(if (selected) Tk.tealSoft else Tk.soft)
             .clickable { onClick() }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -392,12 +421,12 @@ private fun SpotChip(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) TealDeep else Gray600,
+            tint = if (selected) Tk.tealText else Tk.sub,
             modifier = Modifier.size(14.dp)
         )
         Text(
             text = label,
-            color = if (selected) TealDeep else Gray600,
+            color = if (selected) Tk.tealText else Tk.sub,
             fontFamily = Nunito,
             fontSize = 12.sp
         )
@@ -457,15 +486,15 @@ private fun LiveMapSection(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Tricycles near you", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+            Text("Tricycles near you", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 16.sp)
             Box(
                 modifier = Modifier
                     .height(30.dp)
-                    .background(TealSoft, RoundedCornerShape(15.dp))
+                    .background(Tk.tealSoft, RoundedCornerShape(15.dp))
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text("Live", color = TealDeep, fontFamily = Nunito, fontSize = 12.sp)
+                Text("Live", color = Tk.tealText, fontFamily = Nunito, fontSize = 12.sp)
             }
         }
 
@@ -487,14 +516,14 @@ private fun LiveMapSection(
                     .align(Alignment.TopStart)
                     .padding(12.dp)
                     .shadow(6.dp, RoundedCornerShape(15.dp))
-                    .background(White, RoundedCornerShape(15.dp))
+                    .background(Tk.card, RoundedCornerShape(15.dp))
                     .height(30.dp)
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(TrikeIcons.Trike, null, tint = Ink900, modifier = Modifier.size(14.dp))
-                Text(countLabel, color = Ink900, fontFamily = Nunito, fontSize = 12.sp)
+                Icon(TrikeIcons.Trike, null, tint = Tk.ink, modifier = Modifier.size(14.dp))
+                Text(countLabel, color = Tk.ink, fontFamily = Nunito, fontSize = 12.sp)
             }
 
             // Bottom-left nearest ETA badge
@@ -520,11 +549,11 @@ private fun LiveMapSection(
                     .size(40.dp)
                     .shadow(8.dp, CircleShape)
                     .clip(CircleShape)
-                    .background(White)
+                    .background(Tk.card)
                     .clickable { onLocateClick() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(TrikeIcons.Locate, "Recenter", tint = Ink900, modifier = Modifier.size(20.dp))
+                Icon(TrikeIcons.Locate, "Recenter", tint = Tk.ink, modifier = Modifier.size(20.dp))
             }
         }
     }
@@ -545,7 +574,7 @@ private fun NearestTricycles(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Nearest tricycles", color = Ink900, fontFamily = PaytoneOne, fontSize = 16.sp)
+            Text("Nearest tricycles", color = Tk.ink, fontFamily = PaytoneOne, fontSize = 16.sp)
             if (totalCount > 3) {
                 Text(
                     if (showingAll) "Show less" else "See all",
@@ -559,7 +588,7 @@ private fun NearestTricycles(
         if (trikes.isEmpty()) {
             Text(
                 "No verified tricycles are on duty right now.",
-                color = Gray500,
+                color = Tk.muted,
                 fontFamily = Nunito,
                 fontSize = 14.sp
             )
@@ -590,8 +619,8 @@ private fun TricycleRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(72.dp)
-            .background(White, shape)
-            .border(1.dp, Gray200, shape)
+            .background(Tk.card, shape)
+            .border(1.dp, Tk.line, shape)
             .padding(start = 14.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -608,7 +637,7 @@ private fun TricycleRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(name, color = Ink900, fontFamily = PaytoneOne, fontSize = 15.sp)
+            Text(name, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 15.sp)
             PlateTag(plate)
         }
         Text(

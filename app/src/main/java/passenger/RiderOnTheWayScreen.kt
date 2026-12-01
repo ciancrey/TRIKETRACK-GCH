@@ -52,6 +52,7 @@ import com.batstate.triketrack.ui.components.NavTab
 import com.batstate.triketrack.ui.components.OsmGchMap
 import com.batstate.triketrack.ui.components.OsmPin
 import com.batstate.triketrack.ui.components.PlateTag
+import com.batstate.triketrack.ui.theme.Tk
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
@@ -83,10 +84,11 @@ fun RiderOnTheWayScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val view = LocalView.current
-    DisposableEffect(Unit) {
+    val darkUi = Tk.isDark
+    DisposableEffect(darkUi) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightStatusBars = !darkUi
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
@@ -254,7 +256,7 @@ fun RiderOnTheWayScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .shadow(16.dp, sheetShape, spotColor = Ink900.copy(alpha = 0.3f))
-                .background(White, sheetShape)
+                .background(Tk.card, sheetShape)
                 .navigationBarsPadding()
                 .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 118.dp)
         ) {
@@ -262,7 +264,7 @@ fun RiderOnTheWayScreen(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .size(width = 40.dp, height = 4.dp)
-                    .background(Gray200, RoundedCornerShape(2.dp))
+                    .background(Tk.line, RoundedCornerShape(2.dp))
             )
             Spacer(Modifier.height(16.dp))
 
@@ -273,14 +275,14 @@ fun RiderOnTheWayScreen(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .background(GoldSoft, RoundedCornerShape(16.dp)),
+                        .background(Tk.goldSoft, RoundedCornerShape(16.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(TrikeIcons.Trike, null, tint = GoldDeep, modifier = Modifier.size(24.dp))
+                    Icon(TrikeIcons.Trike, null, tint = Tk.goldText, modifier = Modifier.size(24.dp))
                 }
                 Column {
-                    Text(sheetTitle, color = Ink900, fontFamily = PaytoneOne, fontSize = 18.sp)
-                    Text(sheetSubtitle, color = Gray600, fontFamily = Nunito, fontSize = 14.sp)
+                    Text(sheetTitle, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 18.sp)
+                    Text(sheetSubtitle, color = Tk.sub, fontFamily = Nunito, fontSize = 14.sp)
                 }
             }
 
@@ -289,7 +291,7 @@ fun RiderOnTheWayScreen(
                 Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(Gray200)
+                    .background(Tk.line)
             )
             Spacer(Modifier.height(14.dp))
 
@@ -310,7 +312,7 @@ fun RiderOnTheWayScreen(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(riderName, color = Ink900, fontFamily = PaytoneOne, fontSize = 18.sp)
+                    Text(riderName, color = Tk.ink, fontFamily = PaytoneOne, fontSize = 18.sp)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -319,7 +321,7 @@ fun RiderOnTheWayScreen(
                         if (riderBodyNo != null) {
                             Text(
                                 "Body no. $riderBodyNo",
-                                color = Gray500,
+                                color = Tk.muted,
                                 fontFamily = Nunito,
                                 fontSize = 13.sp
                             )
@@ -329,7 +331,7 @@ fun RiderOnTheWayScreen(
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .background(Gray100, CircleShape)
+                        .background(Tk.soft, CircleShape)
                         .clickable(enabled = riderPhone != null) {
                             riderPhone?.let { phone ->
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("sms:$phone")))
@@ -337,7 +339,7 @@ fun RiderOnTheWayScreen(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(TrikeIcons.Message, "Message", tint = Ink900, modifier = Modifier.size(20.dp))
+                    Icon(TrikeIcons.Message, "Message", tint = Tk.ink, modifier = Modifier.size(20.dp))
                 }
                 Box(
                     modifier = Modifier
@@ -359,20 +361,20 @@ fun RiderOnTheWayScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Gray100, RoundedCornerShape(16.dp))
+                    .background(Tk.soft, RoundedCornerShape(16.dp))
                     .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(TrikeIcons.Users, null, tint = Gray600, modifier = Modifier.size(18.dp))
+                Icon(TrikeIcons.Users, null, tint = Tk.sub, modifier = Modifier.size(18.dp))
                 Text(
                     text = summary,
-                    color = Gray600,
+                    color = Tk.sub,
                     fontFamily = Nunito,
                     fontSize = 13.sp,
                     modifier = Modifier.weight(1f)
                 )
-                Text("₱$displayTotal", color = GoldDeep, fontFamily = PaytoneOne, fontSize = 16.sp)
+                Text("₱$displayTotal", color = Tk.goldText, fontFamily = PaytoneOne, fontSize = 16.sp)
             }
 
             if (status in listOf("accepted", "arrived")) {
