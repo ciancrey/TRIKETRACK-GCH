@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -52,8 +53,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.R
 import com.batstate.triketrack.data.AuthRepo
 import com.batstate.triketrack.data.SessionPrefs
+import com.batstate.triketrack.ui.components.ThemeToggle
+import com.batstate.triketrack.ui.theme.DarkLine
+import com.batstate.triketrack.ui.theme.DarkSubText
+import com.batstate.triketrack.ui.theme.DarkSurface
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
@@ -64,10 +70,12 @@ import com.batstate.triketrack.ui.theme.Gray300
 import com.batstate.triketrack.ui.theme.Gray500
 import com.batstate.triketrack.ui.theme.Gray600
 import com.batstate.triketrack.ui.theme.Ink900
+import com.batstate.triketrack.ui.theme.LocalThemeController
 import com.batstate.triketrack.ui.theme.Nunito
 import com.batstate.triketrack.ui.theme.PaytoneOne
 import com.batstate.triketrack.ui.theme.Teal
 import com.batstate.triketrack.ui.theme.TealDeep
+import com.batstate.triketrack.ui.theme.TealNight
 import com.batstate.triketrack.ui.theme.TealSoft
 import com.batstate.triketrack.ui.theme.TrikeIcons
 import com.batstate.triketrack.ui.theme.White
@@ -82,38 +90,47 @@ fun LoginScreen(
     onForgotPassword: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val dark = LocalThemeController.current.isDark
     val isRider = role == "rider"
+
+    val bg = if (dark) Ink900 else White
+    val ink = if (dark) White else Ink900
+    val sub = if (dark) DarkSubText else Gray600
+    val muted = if (dark) DarkSubText else Gray500
+    val line = if (dark) DarkLine else Gray200
+    val outline = if (dark) DarkLine else Gray300
+    val backBtn = if (dark) DarkSurface else Gray100
+
     val accent = if (isRider) Gold else Teal
-    val accentText = if (isRider) GoldDeep else Teal
-    val accentSoft = if (isRider) GoldSoft else TealSoft
-    val accentDeep = if (isRider) GoldDeep else TealDeep
+    val accentText = if (isRider) (if (dark) Gold else GoldDeep) else (if (dark) Color(0xFF8FD0D5) else Teal)
+    val accentSoft = if (dark) TealNight else (if (isRider) GoldSoft else TealSoft)
+    val accentDeep = if (dark) (if (isRider) Gold else Color(0xFF8FD0D5)) else (if (isRider) GoldDeep else TealDeep)
 
     var identifier by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var rememberMe by remember { mutableStateOf(true) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var useMobile by remember { mutableStateOf(isRider) }
     val scope = rememberCoroutineScope()
 
-    // Dark status bar icons on this light screen
     val view = LocalView.current
-    DisposableEffect(Unit) {
+    DisposableEffect(dark) {
         val window = (view.context as Activity).window
         val controller = WindowCompat.getInsetsController(window, view)
-        controller.isAppearanceLightStatusBars = true
+        controller.isAppearanceLightStatusBars = !dark
         onDispose { controller.isAppearanceLightStatusBars = false }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(White)
+            .background(bg)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
             .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 32.dp)
     ) {
-        // Top bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -122,18 +139,29 @@ fun LoginScreen(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .background(Gray100, CircleShape)
+                    .background(backBtn, CircleShape)
                     .clickable { onBack() },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(TrikeIcons.ChevronLeft, "Back", tint = Ink900, modifier = Modifier.size(22.dp))
+                Icon(TrikeIcons.ChevronLeft, "Back", tint = ink, modifier = Modifier.size(22.dp))
             }
-            Image(imageVector = TrikeIcons.LogoMarkOnLight, contentDescription = null)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ThemeToggle()
+                Image(
+                    painter = painterResource(
+                        if (dark) R.drawable.triketrack_mark_light else R.drawable.triketrack_mark_dark
+                    ),
+                    contentDescription = null,
+                    modifier = Modifier.size(width = 42.dp, height = 27.dp)
+                )
+            }
         }
 
         Spacer(Modifier.height(24.dp))
 
-        // Role chip
         Row(
             modifier = Modifier
                 .height(30.dp)
@@ -161,7 +189,7 @@ fun LoginScreen(
 
         Text(
             text = if (isRider) "Ready to drive?" else "Welcome back!",
-            color = Ink900,
+            color = ink,
             fontFamily = PaytoneOne,
             fontSize = 28.sp,
             lineHeight = 35.sp
@@ -170,7 +198,7 @@ fun LoginScreen(
         Text(
             text = if (isRider) "Log in to go on duty and receive pickup requests."
             else "Log in to see tricycles moving near you.",
-            color = Gray600,
+            color = sub,
             fontFamily = Nunito,
             fontSize = 14.sp,
             lineHeight = 21.sp
@@ -179,14 +207,14 @@ fun LoginScreen(
         Spacer(Modifier.height(28.dp))
 
         AuthField(
-            label = if (isRider) "Mobile number" else "Email address",
+            label = if (useMobile) "Mobile number" else "Email address",
             value = identifier,
             onValueChange = { identifier = it },
-            placeholder = if (isRider) "+63 917 482 1093" else "name@gmail.com",
-            leading = if (isRider) TrikeIcons.Smartphone else TrikeIcons.Mail,
+            placeholder = if (useMobile) "+63 917 482 1093" else "name@gmail.com",
+            leading = if (useMobile) TrikeIcons.Smartphone else TrikeIcons.Mail,
             accent = accent,
             iconAccent = accentText,
-            keyboardType = if (isRider) KeyboardType.Phone else KeyboardType.Email
+            keyboardType = if (useMobile) KeyboardType.Phone else KeyboardType.Email
         )
         Spacer(Modifier.height(16.dp))
         AuthField(
@@ -203,7 +231,6 @@ fun LoginScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        // Remember me + Forgot password
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -221,7 +248,7 @@ fun LoginScreen(
                         .background(if (rememberMe) accent else Color.Transparent)
                         .then(
                             if (rememberMe) Modifier
-                            else Modifier.border(1.5.dp, Gray300, RoundedCornerShape(6.dp))
+                            else Modifier.border(1.5.dp, outline, RoundedCornerShape(6.dp))
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -235,7 +262,7 @@ fun LoginScreen(
                 }
                 Text(
                     text = "Remember me",
-                    color = Gray600,
+                    color = sub,
                     fontFamily = Nunito,
                     fontSize = 13.sp
                 )
@@ -256,7 +283,6 @@ fun LoginScreen(
             Spacer(Modifier.height(10.dp))
         }
 
-        // Primary button
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -293,7 +319,6 @@ fun LoginScreen(
 
         Spacer(Modifier.height(20.dp))
 
-        // Divider
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -303,40 +328,57 @@ fun LoginScreen(
                 Modifier
                     .weight(1f)
                     .height(1.dp)
-                    .background(Gray200)
+                    .background(line)
             )
-            Text("or", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+            Text("or", color = muted, fontFamily = Nunito, fontSize = 12.sp)
             Box(
                 Modifier
                     .weight(1f)
                     .height(1.dp)
-                    .background(Gray200)
+                    .background(line)
             )
         }
 
         Spacer(Modifier.height(20.dp))
 
-        // Outline button
+        val altLabel = when {
+            isRider -> "Send me a login code by SMS"
+            useMobile -> "Use my email instead"
+            else -> "Use my mobile number"
+        }
+        val altIcon = when {
+            isRider -> TrikeIcons.Sms
+            useMobile -> TrikeIcons.Mail
+            else -> TrikeIcons.Smartphone
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
                 .clip(RoundedCornerShape(28.dp))
-                .border(1.5.dp, Gray300, RoundedCornerShape(28.dp))
-                .clickable { }
+                .border(1.5.dp, outline, RoundedCornerShape(28.dp))
+                .clickable {
+                    if (isRider) {
+                        error = "SMS login code is not available yet. Use your mobile number and password for now."
+                    } else {
+                        useMobile = !useMobile
+                        identifier = ""
+                        error = null
+                    }
+                }
                 .padding(horizontal = 28.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
         ) {
             Icon(
-                imageVector = if (isRider) TrikeIcons.Sms else TrikeIcons.Smartphone,
+                imageVector = altIcon,
                 contentDescription = null,
-                tint = Ink900,
+                tint = ink,
                 modifier = Modifier.size(20.dp)
             )
             Text(
-                text = if (isRider) "Send me a login code by SMS" else "Use my mobile number",
-                color = Ink900,
+                text = altLabel,
+                color = ink,
                 fontFamily = PaytoneOne,
                 fontSize = 16.sp
             )
@@ -344,7 +386,6 @@ fun LoginScreen(
 
         Spacer(Modifier.weight(1f))
 
-        // Info note
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -380,7 +421,7 @@ fun LoginScreen(
                     append(if (isRider) "Create an account" else "Sign up")
                 }
             },
-            color = Gray600,
+            color = sub,
             fontFamily = Nunito,
             fontSize = 14.sp,
             textAlign = TextAlign.Center,
@@ -403,13 +444,20 @@ private fun AuthField(
     keyboardType: KeyboardType,
     isPassword: Boolean = false
 ) {
+    val dark = LocalThemeController.current.isDark
     var focused by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
+
+    val ink = if (dark) White else Ink900
+    val sub = if (dark) DarkSubText else Gray600
+    val hint = if (dark) DarkSubText else Gray500
+    val fieldBg = if (dark) DarkSurface else Gray100
+    val fieldFocusedBg = if (dark) Ink900 else White
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             text = label,
-            color = Gray600,
+            color = sub,
             fontFamily = Nunito,
             fontWeight = FontWeight.Medium,
             fontSize = 12.sp,
@@ -419,7 +467,7 @@ private fun AuthField(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp)
-                .background(if (focused) White else Gray100, RoundedCornerShape(16.dp))
+                .background(if (focused) fieldFocusedBg else fieldBg, RoundedCornerShape(16.dp))
                 .then(
                     if (focused) Modifier.border(1.5.dp, accent, RoundedCornerShape(16.dp))
                     else Modifier
@@ -431,14 +479,14 @@ private fun AuthField(
             Icon(
                 imageVector = leading,
                 contentDescription = null,
-                tint = if (focused) iconAccent else Gray500,
+                tint = if (focused) iconAccent else hint,
                 modifier = Modifier.size(20.dp)
             )
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                textStyle = TextStyle(fontFamily = Nunito, fontSize = 14.sp, color = Ink900),
+                textStyle = TextStyle(fontFamily = Nunito, fontSize = 14.sp, color = ink),
                 cursorBrush = SolidColor(iconAccent),
                 visualTransformation = if (isPassword && !visible) PasswordVisualTransformation()
                 else VisualTransformation.None,
@@ -451,7 +499,7 @@ private fun AuthField(
                         if (value.isEmpty()) {
                             Text(
                                 text = placeholder,
-                                color = Gray500,
+                                color = hint,
                                 fontFamily = Nunito,
                                 fontSize = 14.sp
                             )
@@ -464,7 +512,7 @@ private fun AuthField(
                 Icon(
                     imageVector = TrikeIcons.Eye,
                     contentDescription = "Show password",
-                    tint = if (visible) iconAccent else Ink900,
+                    tint = if (visible) iconAccent else ink,
                     modifier = Modifier
                         .size(20.dp)
                         .clickable { visible = !visible }

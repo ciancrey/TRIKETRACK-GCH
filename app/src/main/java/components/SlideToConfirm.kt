@@ -1,6 +1,8 @@
 package com.batstate.triketrack.ui.components
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
@@ -8,7 +10,6 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -21,116 +22,127 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.batstate.triketrack.ui.theme.PaytoneOne
+import com.batstate.triketrack.ui.theme.Nunito
+import com.batstate.triketrack.ui.theme.Teal
+import com.batstate.triketrack.ui.theme.TealDeep
+import com.batstate.triketrack.ui.theme.White
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-/**
- * "Slide to continue" button: the user drags the round arrow knob to the right end of the
- * track. Tapping does nothing. Releasing before the end springs the knob back.
- */
 @Composable
 fun SlideToConfirm(
     text: String,
     onConfirmed: () -> Unit,
     modifier: Modifier = Modifier,
-    trackColor: Color,
-    knobColor: Color,
-    iconTint: Color,
-    textColor: Color,
-    enabled: Boolean = true,
-    height: Dp = 60.dp,
-    knobSize: Dp = 48.dp,
-    edgePadding: Dp = 6.dp
+    trackColor: Color = Teal,
+    knobColor: Color = TealDeep,
+    iconTint: Color = White,
+    textColor: Color = White
 ) {
-    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val latestOnConfirmed by rememberUpdatedState(onConfirmed)
     val offset = remember { Animatable(0f) }
+    var confirmed by remember { mutableStateOf(false) }
+    val latestOnConfirmed by rememberUpdatedState(onConfirmed)
 
     BoxWithConstraints(
         modifier = modifier
-            .height(height)
-            .clip(RoundedCornerShape(height / 2))
+            .height(56.dp)
+            .clip(RoundedCornerShape(28.dp))
             .background(trackColor)
-            .semantics { contentDescription = "Slide right to $text" }
     ) {
-        val knobPx = with(density) { knobSize.toPx() }
-        val padPx = with(density) { edgePadding.toPx() }
-        val maxPx = (constraints.maxWidth - knobPx - padPx * 2).coerceAtLeast(1f)
-        val progress = (offset.value / maxPx).coerceIn(0f, 1f)
+        val knob = 48.dp
+        val maxPx = with(LocalDensity.current) { (maxWidth - knob - 8.dp).toPx() }
 
         val dragState = rememberDraggableState { delta ->
-            scope.launch { offset.snapTo((offset.value + delta).coerceIn(0f, maxPx)) }
+            if (!confirmed) {
+                val newValue = (offset.value + delta).coerceIn(0f, maxPx)
+                scope.launch { offset.snapTo(newValue) }
+
+                // Pagdating sa dulo, lipat agad (hindi na hinihintay bitawan)
+                if (newValue >= maxPx * 0.97f) {
+                    confirmed = true
+                    latestOnConfirmed()
+                    scope.launch {
+                        offset.snapTo(maxPx)
+                        delay(600)
+                        offset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                        confirmed = false
+                    }
+                }
+            }
         }
+
+        Text(
+            text = text,
+            color = textColor,
+            fontFamily = Nunito,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp,
+            maxLines = 1,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(start = 40.dp, end = 12.dp)
+                .graphicsLayer {
+                    val p = if (maxPx > 0f) offset.value / maxPx else 0f
+                    alpha = (1f - p * 1.3f).coerceIn(0f, 1f)
+                }
+        )
 
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(height)
+                .padding(4.dp)
+                .offset { IntOffset(offset.value.roundToInt(), 0) }
+                .size(knob)
+                .clip(CircleShape)
+                .background(knobColor)
                 .draggable(
                     state = dragState,
                     orientation = Orientation.Horizontal,
-                    enabled = enabled,
-                    onDragStopped = { velocity ->
-                        val reachedEnd = offset.value >= maxPx * 0.85f ||
-                                (velocity > 1500f && offset.value >= maxPx * 0.5f)
-                        if (reachedEnd) {
-                            offset.animateTo(maxPx, tween(120))
+                    onDragStopped = {
+                        if (confirmed) return@draggable
+                        if (offset.value >= maxPx * 0.7f) {
+                            // Tawag agad, saka na lang ang animation
+                            confirmed = true
                             latestOnConfirmed()
-                            delay(400)
-                            offset.snapTo(0f)
+                            offset.animateTo(maxPx, tween(100))
+                            delay(600)
+                            offset.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                            confirmed = false
                         } else {
-                            offset.animateTo(0f, tween(220))
+                            offset.animateTo(
+                                0f,
+                                spring(
+                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
                         }
                     }
-                )
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            // Label fades out as the knob slides over it
-            Text(
-                text = text,
-                color = textColor,
-                fontFamily = PaytoneOne,
-                fontSize = 16.sp,
-                maxLines = 1,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = edgePadding + knobSize + 16.dp, end = 20.dp)
-                    .alpha(1f - progress)
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(26.dp)
             )
-
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = edgePadding)
-                    .offset { IntOffset(offset.value.roundToInt(), 0) }
-                    .size(knobSize)
-                    .background(knobColor, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
         }
     }
 }
