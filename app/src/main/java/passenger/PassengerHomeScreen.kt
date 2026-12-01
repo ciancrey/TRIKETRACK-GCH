@@ -50,8 +50,6 @@ import com.batstate.triketrack.data.SavedSpotRepo
 import com.batstate.triketrack.data.SettingsRepo
 import com.batstate.triketrack.data.UserRepo
 import com.batstate.triketrack.data.supabase
-import com.batstate.triketrack.ble.TrikeBleBackgroundService
-import com.batstate.triketrack.ble.TrikeBlePermissions
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.MapGeo
 import com.batstate.triketrack.ui.components.NavIsland
@@ -69,6 +67,7 @@ import com.batstate.triketrack.ui.theme.Ink800
 import com.batstate.triketrack.ui.theme.Ink900
 import com.batstate.triketrack.ui.theme.Nunito
 import com.batstate.triketrack.ui.theme.PaytoneOne
+import com.batstate.triketrack.ui.components.NotificationBell
 import com.batstate.triketrack.ui.theme.Teal
 import com.batstate.triketrack.ui.theme.TealDeep
 import com.batstate.triketrack.ui.theme.TealSoft
@@ -126,15 +125,6 @@ fun PassengerHomeScreen(
 
     LaunchedEffect(Unit) {
         me = runCatching { UserRepo.me() }.getOrNull()
-    }
-
-    LaunchedEffect(Unit) {
-        val settings = SettingsRepo.getSettings()
-        if (settings.bleNearbyAlert &&
-            TrikeBlePermissions.hasPermissions(context, TrikeBlePermissions.requiredNearbyAlertPermissions())
-        ) {
-            TrikeBleBackgroundService.startPassengerScanner(context, settings.notificationsEnabled)
-        }
     }
 
     LaunchedEffect(Unit) {
@@ -289,14 +279,7 @@ private fun HomeHeader(name: String, initials: String) {
                 Text(name, color = Ink900, fontFamily = PaytoneOne, fontSize = 18.sp)
             }
         }
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .background(Gray100, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(TrikeIcons.Bell, "Notifications", tint = Ink900, modifier = Modifier.size(20.dp))
-        }
+        NotificationBell(role = "passenger", accent = Teal, accentSoft = TealSoft)
     }
 }
 

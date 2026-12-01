@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -31,6 +32,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.batstate.triketrack.R
+import com.batstate.triketrack.data.AuthRepo
+import com.batstate.triketrack.data.SessionPrefs
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.Gray500
 import com.batstate.triketrack.ui.theme.Ink800
@@ -40,10 +43,24 @@ import com.batstate.triketrack.ui.theme.White
 import kotlinx.coroutines.delay
 
 @Composable
-fun SplashScreen(onFinished: () -> Unit) {
+fun SplashScreen(onFinished: (signedInRole: String?) -> Unit) {
+    val context = LocalContext.current
     LaunchedEffect(Unit) {
-        delay(2500)
-        onFinished()
+        val started = System.currentTimeMillis()
+        // Restore a saved login so the app opens straight to the user's home screen.
+        val role = runCatching {
+            val savedRole = AuthRepo.restoreSessionRole()
+            if (savedRole != null && !SessionPrefs.keepSignedIn(context)) {
+                // User unticked "Remember me" last time: end the old session.
+                runCatching { AuthRepo.signOut() }
+                null
+            } else {
+                savedRole
+            }
+        }.getOrNull()
+        val elapsed = System.currentTimeMillis() - started
+        if (elapsed < 1500) delay(1500 - elapsed)
+        onFinished(role)
     }
 
     val transition = rememberInfiniteTransition(label = "spinner")

@@ -52,6 +52,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.batstate.triketrack.ui.components.SlideToConfirm
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
 import com.batstate.triketrack.ui.theme.Gray300
@@ -245,38 +246,16 @@ fun ChooseRoleScreen(onContinue: (String) -> Unit) {
             }
             Spacer(Modifier.height(24.dp))
 
-            // CTA
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(60.dp)
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(Teal)
-                    .clickable { onContinue(role) }
-                    .padding(start = 6.dp, end = 28.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .background(TealDeep, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Text(
-                    text = if (isPassenger) "Continue as Passenger" else "Continue as Rider",
-                    color = White,
-                    fontFamily = PaytoneOne,
-                    fontSize = 16.sp
-                )
-            }
+            // CTA: slide the arrow knob to continue
+            SlideToConfirm(
+                text = if (isPassenger) "Continue as Passenger" else "Continue as Rider",
+                onConfirmed = { onContinue(role) },
+                modifier = Modifier.fillMaxWidth(),
+                trackColor = Teal,
+                knobColor = TealDeep,
+                iconTint = White,
+                textColor = White
+            )
             Spacer(Modifier.height(18.dp))
 
             Text(

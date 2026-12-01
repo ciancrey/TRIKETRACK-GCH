@@ -47,8 +47,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import com.batstate.triketrack.ble.TrikeBleBackgroundService
-import com.batstate.triketrack.ble.TrikeBlePermissions
 import com.batstate.triketrack.data.AuthRepo
 import com.batstate.triketrack.data.MyProfile
 import com.batstate.triketrack.data.RideRepo
@@ -59,6 +57,7 @@ import com.batstate.triketrack.data.supabase
 import com.batstate.triketrack.ui.components.ConnectionBubble
 import com.batstate.triketrack.ui.components.NavIsland
 import com.batstate.triketrack.ui.components.NavTab
+import com.batstate.triketrack.ui.components.SlideSwitch
 import com.batstate.triketrack.ui.components.PlateTag
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
@@ -89,7 +88,11 @@ private fun monthLabel(since: String): String {
 fun RiderProfileScreen(
     onNavigate: (NavTab) -> Unit = {},
     onEarnings: () -> Unit = {},
-    onLogout: () -> Unit = {}
+    onLogout: () -> Unit = {},
+    onOpenHelp: () -> Unit = {},
+    onOpenPrivacySafety: () -> Unit = {},
+    onOpenTerms: () -> Unit = {},
+    onOpenPrivacyPolicy: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -127,20 +130,6 @@ fun RiderProfileScreen(
         scope.launch {
             runCatching { SettingsRepo.saveSettings(updated) }
                 .onFailure { statusMessage = RideRepo.cleanError(it, "Could not save setting.") }
-        }
-    }
-
-    val advertisePermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
-        val granted = results.values.all { it }
-        if (granted) {
-            statusMessage = null
-            persistSettings(settings.copy(bleBeaconEnabled = true))
-            TrikeBleBackgroundService.startRiderBeacon(context)
-        } else {
-            statusMessage = "Bluetooth advertise permission is required for the nearby beacon."
-            persistSettings(settings.copy(bleBeaconEnabled = false))
         }
     }
 
@@ -344,23 +333,6 @@ fun RiderProfileScreen(
                 RiderToggleRow(TrikeIcons.Navigation, "Share live location", settings.shareLiveLocation) { enabled ->
                     persistSettings(settings.copy(shareLiveLocation = enabled))
                 }
-                RiderToggleRow(TrikeIcons.Bluetooth, "Nearby alert beacon (Bluetooth)", settings.bleBeaconEnabled) { enabled ->
-                    if (enabled) {
-                        val perms = TrikeBlePermissions.requiredAdvertisePermissions()
-                        if (TrikeBlePermissions.hasPermissions(context, perms)) {
-                            statusMessage = null
-                            persistSettings(settings.copy(bleBeaconEnabled = true))
-                            TrikeBleBackgroundService.startRiderBeacon(context)
-                        } else {
-                            advertisePermLauncher.launch(perms)
-                        }
-                    } else {
-                        TrikeBleBackgroundService.stopRiderBeacon(context)
-                        scope.launch { runCatching { SettingsRepo.clearRiderBeacon() } }
-                        statusMessage = null
-                        persistSettings(settings.copy(bleBeaconEnabled = false))
-                    }
-                }
                 RiderToggleRow(TrikeIcons.Bell, "Request sound alerts", settings.requestSoundAlerts) { enabled ->
                     persistSettings(settings.copy(requestSoundAlerts = enabled))
                 }
@@ -369,8 +341,10 @@ fun RiderProfileScreen(
             // SUPPORT
             RiderSectionLabel("SUPPORT")
             RiderMenuCard {
-                RiderNavRow(TrikeIcons.Help, "Help & FAQ")
-                RiderNavRow(TrikeIcons.Shield, "Privacy & safety")
+                RiderNavRow(TrikeIcons.Help, "Help & FAQ", onClick = onOpenHelp)
+                RiderNavRow(TrikeIcons.Shield, "Privacy & safety", onClick = onOpenPrivacySafety)
+                RiderNavRow(TrikeIcons.Edit, "Terms & Conditions", onClick = onOpenTerms)
+                RiderNavRow(TrikeIcons.Lock, "Privacy & Security", onClick = onOpenPrivacyPolicy)
             }
 
             Spacer(Modifier.height(24.dp))
@@ -384,8 +358,6 @@ fun RiderProfileScreen(
                     .border(1.5.dp, Gray300, RoundedCornerShape(28.dp))
                     .clickable {
                         scope.launch {
-                            TrikeBleBackgroundService.stopRiderBeacon(context)
-                            runCatching { SettingsRepo.clearRiderBeacon() }
                             runCatching { AuthRepo.signOut() }
                             onLogout()
                         }
@@ -619,7 +591,6 @@ private fun RiderToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onChange(!checked) }
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -632,19 +603,6 @@ private fun RiderToggleRow(
             fontSize = 15.sp,
             modifier = Modifier.weight(1f)
         )
-        Box(
-            modifier = Modifier
-                .size(width = 48.dp, height = 28.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (checked) Teal else Gray300)
-                .padding(3.dp),
-            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
-        ) {
-            Box(
-                Modifier
-                    .size(22.dp)
-                    .background(White, CircleShape)
-            )
-        }
+        SlideSwitch(checked = checked, onCheckedChange = onChange)
     }
 }

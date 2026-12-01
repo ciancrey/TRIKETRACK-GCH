@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.batstate.triketrack.ui.components.SlideToConfirm
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.Ink900
 import com.batstate.triketrack.ui.theme.Nunito
@@ -236,36 +237,17 @@ fun WelcomeScreen(onGetStarted: () -> Unit, onHaveAccount: () -> Unit) {
                     fontSize = 14.sp,
                     modifier = Modifier.clickable { onHaveAccount() }
                 )
-                Row(
+                SlideToConfirm(
+                    text = "Get started",
+                    onConfirmed = onGetStarted,
                     modifier = Modifier
-                        .height(60.dp)
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(Gold)
-                        .clickable { onGetStarted() }
-                        .padding(start = 6.dp, end = 28.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .background(Ink900, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = Gold,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Text(
-                        text = "Get started",
-                        color = Ink900,
-                        fontFamily = PaytoneOne,
-                        fontSize = 16.sp
-                    )
-                }
+                        .padding(start = 16.dp)
+                        .weight(1f),
+                    trackColor = Gold,
+                    knobColor = Ink900,
+                    iconTint = Gold,
+                    textColor = Ink900
+                )
             }
         }
     }

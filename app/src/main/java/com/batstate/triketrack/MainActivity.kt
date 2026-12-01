@@ -12,6 +12,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.batstate.triketrack.ui.auth.ChooseRoleScreen
+import com.batstate.triketrack.ui.auth.ForgotPasswordScreen
 import com.batstate.triketrack.ui.auth.LoginScreen
 import com.batstate.triketrack.ui.auth.SignUpScreen
 import com.batstate.triketrack.ui.auth.SplashScreen
@@ -29,6 +30,10 @@ import com.batstate.triketrack.ui.rider.PickingUpScreen
 import com.batstate.triketrack.ui.rider.RiderHistoryScreen
 import com.batstate.triketrack.ui.rider.RiderHomeScreen
 import com.batstate.triketrack.ui.rider.RiderProfileScreen
+import com.batstate.triketrack.ui.support.HelpFaqScreen
+import com.batstate.triketrack.ui.support.PrivacyPolicyScreen
+import com.batstate.triketrack.ui.support.PrivacySafetyScreen
+import com.batstate.triketrack.ui.support.TermsScreen
 import com.batstate.triketrack.ui.theme.TrikeTrackTheme
 
 class MainActivity : ComponentActivity() {
@@ -71,8 +76,14 @@ class MainActivity : ComponentActivity() {
 
                 NavHost(nav, startDestination = Routes.SPLASH) {
                     composable(Routes.SPLASH) {
-                        SplashScreen(onFinished = {
-                            nav.navigate(Routes.WELCOME) {
+                        SplashScreen(onFinished = { signedInRole ->
+                            // Saved login -> straight to that role's home screen
+                            val target = when (signedInRole) {
+                                "rider" -> Routes.RIDER
+                                "passenger" -> Routes.PASSENGER
+                                else -> Routes.WELCOME
+                            }
+                            nav.navigate(target) {
                                 popUpTo(Routes.SPLASH) { inclusive = true }
                             }
                         })
@@ -102,7 +113,8 @@ class MainActivity : ComponentActivity() {
                                     popUpTo(Routes.WELCOME) { inclusive = true }
                                 }
                             },
-                            onSignUp = { nav.navigate("signup/$role") }
+                            onSignUp = { nav.navigate("signup/$role") },
+                            onForgotPassword = { nav.navigate("forgot/$role") }
                         )
                     }
                     composable(
@@ -119,8 +131,50 @@ class MainActivity : ComponentActivity() {
                                     popUpTo(Routes.WELCOME) { inclusive = true }
                                 }
                             },
-                            onLogin = { nav.popBackStack() }
+                            onLogin = { nav.popBackStack() },
+                            onOpenTerms = { nav.navigate("terms") },
+                            onOpenPrivacy = { nav.navigate("privacy_policy") }
                         )
+                    }
+                    composable(
+                        route = "forgot/{role}",
+                        arguments = listOf(navArgument("role") { type = NavType.StringType })
+                    ) { entry ->
+                        val role = entry.arguments?.getString("role") ?: "passenger"
+                        ForgotPasswordScreen(
+                            role = role,
+                            onBack = { nav.popBackStack() },
+                            onDone = { nav.popBackStack() },
+                            onOpenHelp = { nav.navigate("help/$role") }
+                        )
+                    }
+
+                    // ───── Support & legal pages ─────
+                    composable(
+                        route = "help/{role}",
+                        arguments = listOf(navArgument("role") { type = NavType.StringType })
+                    ) { entry ->
+                        HelpFaqScreen(
+                            role = entry.arguments?.getString("role") ?: "passenger",
+                            onBack = { nav.popBackStack() }
+                        )
+                    }
+                    composable(
+                        route = "privacy_safety/{role}",
+                        arguments = listOf(navArgument("role") { type = NavType.StringType })
+                    ) { entry ->
+                        PrivacySafetyScreen(
+                            role = entry.arguments?.getString("role") ?: "passenger",
+                            onBack = { nav.popBackStack() },
+                            onOpenTerms = { nav.navigate("terms") },
+                            onOpenPrivacyPolicy = { nav.navigate("privacy_policy") }
+                        )
+                    }
+                    composable("terms") {
+                        TermsScreen(onBack = { nav.popBackStack() })
+                    }
+                    composable("privacy_policy") {
+                        PrivacyPolicyScreen(onBack = { nav.popBackStack() })
                     }
 
                     // ───── Passenger ─────
@@ -147,7 +201,11 @@ class MainActivity : ComponentActivity() {
                                 nav.navigate(Routes.WELCOME) {
                                     popUpTo(0) { inclusive = true }
                                 }
-                            }
+                            },
+                            onOpenHelp = { nav.navigate("help/passenger") },
+                            onOpenPrivacySafety = { nav.navigate("privacy_safety/passenger") },
+                            onOpenTerms = { nav.navigate("terms") },
+                            onOpenPrivacyPolicy = { nav.navigate("privacy_policy") }
                         )
                     }
                     composable(
@@ -262,7 +320,11 @@ class MainActivity : ComponentActivity() {
                                 nav.navigate(Routes.WELCOME) {
                                     popUpTo(0) { inclusive = true }
                                 }
-                            }
+                            },
+                            onOpenHelp = { nav.navigate("help/rider") },
+                            onOpenPrivacySafety = { nav.navigate("privacy_safety/rider") },
+                            onOpenTerms = { nav.navigate("terms") },
+                            onOpenPrivacyPolicy = { nav.navigate("privacy_policy") }
                         )
                     }
                 }

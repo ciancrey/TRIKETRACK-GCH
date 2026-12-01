@@ -24,6 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -206,6 +210,15 @@ fun OsmGchMap(
         true
     }
 
+    // Follow real roads: ask the routing service for the path between the stops.
+    // Until it answers (or if it fails), show the previous road line, or a straight line.
+    val routeKey = RoadRoute.keyFor(route)
+    var roadLine by remember { mutableStateOf<List<Pair<Double, Double>>?>(null) }
+    LaunchedEffect(routeKey) {
+        roadLine = if (route.size < 2) null else RoadRoute.fetch(route)
+    }
+    val drawnRoute = if (route.size < 2) emptyList() else roadLine ?: route
+
     Box(
         modifier = modifier
             .clip(shape)
@@ -236,9 +249,9 @@ fun OsmGchMap(
                 view.setMultiTouchControls(interactive)
                 view.overlays.clear()
 
-                if (route.size >= 2) {
+                if (drawnRoute.size >= 2) {
                     val line = Polyline().apply {
-                        setPoints(route.map { (lat, lng) -> GeoPoint(lat, lng) })
+                        setPoints(drawnRoute.map { (lat, lng) -> GeoPoint(lat, lng) })
                         outlinePaint.color = routeColor
                         outlinePaint.strokeWidth = 10f
                     }

@@ -1,5 +1,6 @@
 package com.batstate.triketrack.data
 
+import io.github.jan.supabase.auth.OtpType
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.from
@@ -20,7 +21,7 @@ data class ProfileRow(
 object AuthRepo {
 
     // Passenger: email mismo. Rider: mobile number ang ginagawang email (walang SMS provider pa).
-    private fun toEmail(role: String, identifier: String): String {
+    fun toEmail(role: String, identifier: String): String {
         val text = identifier.trim()
         if (role != "rider" || text.contains("@")) return text.lowercase()
         var digits = text.filter { it.isDigit() }
@@ -71,4 +72,46 @@ object AuthRepo {
     }
 
     suspend fun signOut() = supabase.auth.signOut()
+
+    /**
+     * Waits for the saved Supabase session to load from storage, then returns the signed-in
+     * user's role ("passenger" / "rider"), or null when nobody is signed in.
+     */
+    suspend fun restoreSessionRole(): String? {
+        supabase.auth.awaitInitialization()
+        val uid = supabase.auth.currentUserOrNull()?.id ?: return null
+        return runCatching {
+            supabase.from("profiles").select {
+                filter { eq("id", uid) }
+            }.decodeSingle<ProfileRow>().role
+        }.getOrNull()
+    }
+
+    /** True when the address is the placeholder email made from a rider's mobile number. */
+    fun isPlaceholderRiderEmail(email: String): Boolean =
+        email.trim().lowercase().endsWith("@rider.triketrack.app")
+
+    /**
+     * Step 1 of password reset: Supabase emails a 6-digit recovery code.
+     * The Supabase "Reset Password" email template must include {{ .Token }}.
+     */
+    suspend fun sendPasswordResetCode(email: String) {
+        val clean = email.trim().lowercase()
+        if (!clean.contains("@") || isPlaceholderRiderEmail(clean)) {
+            error("Enter the email address you used to sign up.")
+        }
+        supabase.auth.resetPasswordForEmail(clean)
+    }
+
+    /** Step 2 of password reset: verify the emailed code, set the new password, then sign out. */
+    suspend fun resetPasswordWithCode(email: String, code: String, newPassword: String) {
+        if (newPassword.length < 6) error("Password must be at least 6 characters.")
+        supabase.auth.verifyEmailOtp(
+            type = OtpType.Email.RECOVERY,
+            email = email.trim().lowercase(),
+            token = code.trim()
+        )
+        supabase.auth.updateUser { password = newPassword }
+        supabase.auth.signOut()
+    }
 }

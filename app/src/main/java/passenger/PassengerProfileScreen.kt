@@ -49,8 +49,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
-import com.batstate.triketrack.ble.TrikeBlePermissions
-import com.batstate.triketrack.ble.TrikeBleBackgroundService
 import com.batstate.triketrack.data.AuthRepo
 import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.MyProfile
@@ -97,7 +95,11 @@ private fun passengerMonthLabel(since: String): String {
 @Composable
 fun PassengerProfileScreen(
     onNavigate: (NavTab) -> Unit = {},
-    onLogout: () -> Unit = {}
+    onLogout: () -> Unit = {},
+    onOpenHelp: () -> Unit = {},
+    onOpenPrivacySafety: () -> Unit = {},
+    onOpenTerms: () -> Unit = {},
+    onOpenPrivacyPolicy: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -112,7 +114,6 @@ fun PassengerProfileScreen(
     var me by remember { mutableStateOf<MyProfile?>(null) }
     var rideCount by remember { mutableStateOf(0) }
     var savedSpots by remember { mutableStateOf<List<SavedSpot>>(emptyList()) }
-    var settings by remember { mutableStateOf(UserSettings()) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     // Dialog states
@@ -177,36 +178,6 @@ fun PassengerProfileScreen(
         }
     }
 
-    fun persistSettings(updated: UserSettings) {
-        settings = updated
-        scope.launch {
-            runCatching { SettingsRepo.saveSettings(updated) }
-                .onFailure { statusMessage = RideRepo.cleanError(it, "Could not save setting.") }
-        }
-    }
-
-    fun startNearbyScanner() {
-        statusMessage = null
-        TrikeBleBackgroundService.startPassengerScanner(context, settings.notificationsEnabled)
-        persistSettings(settings.copy(bleNearbyAlert = true))
-    }
-
-    val blePermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
-        val granted = results.values.all { it }
-        if (granted) {
-            startNearbyScanner()
-        } else {
-            statusMessage = if (results[Manifest.permission.POST_NOTIFICATIONS] == false) {
-                "Notification permission is required for nearby tricycle alerts."
-            } else {
-                "Bluetooth permission is required for nearby tricycle alerts."
-            }
-            persistSettings(settings.copy(bleNearbyAlert = false))
-        }
-    }
-
     LaunchedEffect(Unit) {
         me = runCatching { UserRepo.me() }.getOrNull()
         val uid = supabase.auth.currentUserOrNull()?.id
@@ -216,15 +187,6 @@ fun PassengerProfileScreen(
             }.getOrDefault(0)
         }
         savedSpots = runCatching { SavedSpotRepo.getSavedSpots() }.getOrDefault(emptyList())
-        settings = runCatching { SettingsRepo.getSettings() }.getOrElse { UserSettings() }
-
-        if (settings.bleNearbyAlert) {
-            if (TrikeBlePermissions.hasPermissions(context, TrikeBlePermissions.requiredNearbyAlertPermissions())) {
-                startNearbyScanner()
-            } else {
-                statusMessage = "Grant Bluetooth and notification permissions to enable nearby alerts."
-            }
-        }
     }
 
     val defaultSpotLabel = savedSpots.firstOrNull { it.isDefault }?.label
@@ -358,39 +320,13 @@ fun PassengerProfileScreen(
                 )
             }
 
-            // CONNECTION & ALERTS
-            SectionLabel("CONNECTION & ALERTS")
-            MenuCard {
-                ToggleRow(TrikeIcons.Sms, "Use SMS when offline", settings.useSmsOffline) { enabled ->
-                    persistSettings(settings.copy(useSmsOffline = enabled))
-                }
-                ToggleRow(TrikeIcons.Bluetooth, "Tricycle nearby alert", settings.bleNearbyAlert) { enabled ->
-                    if (enabled) {
-                        val perms = TrikeBlePermissions.requiredNearbyAlertPermissions()
-                        if (TrikeBlePermissions.hasPermissions(context, perms)) {
-                            startNearbyScanner()
-                        } else {
-                            blePermissionLauncher.launch(perms)
-                        }
-                    } else {
-                        TrikeBleBackgroundService.stopPassengerScanner(context)
-                        statusMessage = null
-                        persistSettings(settings.copy(bleNearbyAlert = false))
-                    }
-                }
-                ToggleRow(TrikeIcons.Bell, "Notifications", settings.notificationsEnabled) { enabled ->
-                    persistSettings(settings.copy(notificationsEnabled = enabled))
-                    if (settings.bleNearbyAlert) {
-                        TrikeBleBackgroundService.startPassengerScanner(context, enabled)
-                    }
-                }
-            }
-
             // SUPPORT
             SectionLabel("SUPPORT")
             MenuCard {
-                NavRow(TrikeIcons.Help, "Help & FAQ")
-                NavRow(TrikeIcons.Shield, "Privacy & safety")
+                NavRow(TrikeIcons.Help, "Help & FAQ", onClick = onOpenHelp)
+                NavRow(TrikeIcons.Shield, "Privacy & safety", onClick = onOpenPrivacySafety)
+                NavRow(TrikeIcons.Edit, "Terms & Conditions", onClick = onOpenTerms)
+                NavRow(TrikeIcons.Lock, "Privacy & Security", onClick = onOpenPrivacyPolicy)
             }
 
             Spacer(Modifier.height(24.dp))
@@ -404,7 +340,6 @@ fun PassengerProfileScreen(
                     .border(1.5.dp, Gray300, RoundedCornerShape(28.dp))
                     .clickable {
                         scope.launch {
-                            TrikeBleBackgroundService.stopPassengerScanner(context)
                             runCatching { AuthRepo.signOut() }
                             onLogout()
                         }
@@ -833,45 +768,5 @@ private fun NavRow(
             Text(value, color = Gray500, fontFamily = Nunito, fontSize = 14.sp)
         }
         Icon(TrikeIcons.ChevronRight, null, tint = Gray500, modifier = Modifier.size(18.dp))
-    }
-}
-
-@Composable
-private fun ToggleRow(
-    icon: ImageVector,
-    label: String,
-    checked: Boolean,
-    onChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onChange(!checked) }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        RowIcon(icon)
-        Text(
-            text = label,
-            color = Ink900,
-            fontFamily = Nunito,
-            fontSize = 15.sp,
-            modifier = Modifier.weight(1f)
-        )
-        Box(
-            modifier = Modifier
-                .size(width = 48.dp, height = 28.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (checked) Teal else Gray300)
-                .padding(3.dp),
-            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
-        ) {
-            Box(
-                Modifier
-                    .size(22.dp)
-                    .background(White, CircleShape)
-            )
-        }
     }
 }

@@ -56,8 +56,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
-import com.batstate.triketrack.ble.TrikeBleBackgroundService
-import com.batstate.triketrack.ble.TrikeBlePermissions
 import com.batstate.triketrack.data.CampusPins
 import com.batstate.triketrack.data.MyProfile
 import com.batstate.triketrack.data.ParticipantProfile
@@ -77,6 +75,10 @@ import com.batstate.triketrack.ui.components.OsmPin
 import com.batstate.triketrack.ui.components.WeatherStrip
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
+import com.batstate.triketrack.ui.components.NotificationBell
+import com.batstate.triketrack.data.AppNotification
+import com.batstate.triketrack.data.NotificationKind
+import com.batstate.triketrack.data.NotificationRepo
 import com.batstate.triketrack.ui.theme.GoldDeep
 import com.batstate.triketrack.ui.theme.GoldSoft
 import com.batstate.triketrack.ui.theme.Gray100
@@ -128,6 +130,7 @@ fun RiderHomeScreen(
     var todaySummary by remember { mutableStateOf<RiderEarningsSummary?>(null) }
     var pendingRides by remember { mutableStateOf<List<RideRow>>(emptyList()) }
     val pendingRequestTracker = remember { PendingRequestTracker() }
+    var notificationRefreshKey by remember { mutableStateOf(0) }
     val declinedIds = remember { mutableStateListOf<String>() }
     val passengerProfiles = remember { mutableStateMapOf<String, ParticipantProfile>() }
     val pickupLabels = remember { mutableStateMapOf<String, String>() }
@@ -170,7 +173,6 @@ fun RiderHomeScreen(
         if (uid != null) {
             val activeRide = runCatching { RideRepo.getActiveRiderRide(uid) }.getOrNull()
             if (activeRide != null) {
-                TrikeBleBackgroundService.stopRiderBeacon(context)
                 onAccept(activeRide.id)
                 return@LaunchedEffect
             }
@@ -202,20 +204,6 @@ fun RiderHomeScreen(
         }
     }
 
-    // Rotate and broadcast ephemeral BLE beacon while on duty + bleBeaconEnabled
-    LaunchedEffect(onDuty, settings.bleBeaconEnabled) {
-        if (!onDuty || !settings.bleBeaconEnabled) {
-            TrikeBleBackgroundService.stopRiderBeacon(context)
-            runCatching { SettingsRepo.clearRiderBeacon() }
-            return@LaunchedEffect
-        }
-        if (!TrikeBlePermissions.hasPermissions(context, TrikeBlePermissions.requiredAdvertisePermissions())) {
-            bannerMessage = "Grant Bluetooth permissions to broadcast your rider beacon."
-            return@LaunchedEffect
-        }
-        TrikeBleBackgroundService.startRiderBeacon(context)
-    }
-
     // Observe real nearby pending requests across Batangas City (3 km radius)
     LaunchedEffect(onDuty) {
         if (!onDuty) {
@@ -229,9 +217,24 @@ fun RiderHomeScreen(
                     val newRequestIds = pendingRequestTracker.update(list.map { it.id })
                     val newlyVisible = list.filter { it.id in newRequestIds }
                     pendingRides = list
+                    if (newlyVisible.isNotEmpty()) {
+                        newlyVisible.forEach { req ->
+                            NotificationRepo.addLocal(
+                                context,
+                                AppNotification(
+                                    id = "req-${req.id}",
+                                    title = "New pickup request",
+                                    body = "${req.passengers} pax · ₱${req.total ?: (req.passengers * 15)} · near you",
+                                    timeMillis = System.currentTimeMillis(),
+                                    kind = NotificationKind.NewRequest
+                                )
+                            )
+                        }
+                        notificationRefreshKey += 1
+                    }
                     if (shouldShowPendingRequestAlert(
                             newRequestCount = newlyVisible.size,
-                            notificationsEnabled = settings.notificationsEnabled,
+                            notificationsEnabled = true,
                             screenVisible = (context as? LifecycleOwner)?.lifecycle?.currentState
                                 ?.isAtLeast(Lifecycle.State.STARTED) == true
                         )
@@ -282,7 +285,8 @@ fun RiderHomeScreen(
                 name = me?.firstName ?: "",
                 initials = me?.initials ?: "",
                 todayGross = todaySummary?.gross ?: 0,
-                onEarnings = onEarnings
+                onEarnings = onEarnings,
+                notificationRefreshKey = notificationRefreshKey
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -322,8 +326,6 @@ fun RiderHomeScreen(
                             runCatching { RideRepo.goOffDuty() }
                                 .onSuccess {
                                     onDuty = false
-                                    TrikeBleBackgroundService.stopRiderBeacon(context)
-                                    runCatching { SettingsRepo.clearRiderBeacon() }
                                 }
                                 .onFailure { bannerMessage = RideRepo.cleanError(it, "Could not go off duty.") }
                             dutyLoading = false
@@ -402,8 +404,6 @@ fun RiderHomeScreen(
                                 takenMessage = null
                                 runCatching { RideRepo.acceptRide(activeRequest.id) }
                                     .onSuccess { claimed ->
-                                        TrikeBleBackgroundService.stopRiderBeacon(context)
-                                        runCatching { SettingsRepo.clearRiderBeacon() }
                                         onAccept(claimed.id)
                                     }
                                     .onFailure {
@@ -496,7 +496,13 @@ private fun riderInitialsOf(name: String): String {
 // ───────────── Header ─────────────
 
 @Composable
-private fun RiderHeader(name: String, initials: String, todayGross: Int, onEarnings: () -> Unit) {
+private fun RiderHeader(
+    name: String,
+    initials: String,
+    todayGross: Int,
+    onEarnings: () -> Unit,
+    notificationRefreshKey: Int = 0
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -520,19 +526,30 @@ private fun RiderHeader(name: String, initials: String, todayGross: Int, onEarni
             }
         }
         Row(
-            modifier = Modifier
-                .height(44.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Gold)
-                .clickable { onEarnings() }
-                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(TrikeIcons.Chart, null, tint = Ink900, modifier = Modifier.size(18.dp))
-            Column {
-                Text("Earnings", color = Ink900.copy(alpha = 0.7f), fontFamily = Nunito, fontSize = 10.sp)
-                Text("₱$todayGross today", color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+            NotificationBell(
+                role = "rider",
+                accent = GoldDeep,
+                accentSoft = GoldSoft,
+                refreshKey = notificationRefreshKey
+            )
+            Row(
+                modifier = Modifier
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Gold)
+                    .clickable { onEarnings() }
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(TrikeIcons.Chart, null, tint = Ink900, modifier = Modifier.size(18.dp))
+                Column {
+                    Text("Earnings", color = Ink900.copy(alpha = 0.7f), fontFamily = Nunito, fontSize = 10.sp)
+                    Text("₱$todayGross today", color = Ink900, fontFamily = PaytoneOne, fontSize = 14.sp)
+                }
             }
         }
     }

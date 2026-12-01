@@ -2,12 +2,8 @@ package com.batstate.triketrack.data
 
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
-import io.github.jan.supabase.postgrest.postgrest
-import io.github.jan.supabase.postgrest.rpc
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 
 @Serializable
 data class UserSettings(
@@ -18,19 +14,6 @@ data class UserSettings(
     @SerialName("share_live_location") val shareLiveLocation: Boolean = true,
     @SerialName("ble_beacon_enabled") val bleBeaconEnabled: Boolean = true,
     @SerialName("request_sound_alerts") val requestSoundAlerts: Boolean = true
-)
-
-@Serializable
-data class BeaconLease(
-    @SerialName("beacon_token") val beaconToken: String,
-    @SerialName("expires_at") val expiresAt: String
-)
-
-@Serializable
-data class NearbyBeaconRider(
-    val plate: String = "",
-    @SerialName("body_no") val bodyNo: String? = null,
-    val available: Boolean
 )
 
 object SettingsRepo {
@@ -51,25 +34,5 @@ object SettingsRepo {
         val payload = settings.copy(userId = uid)
         supabase.from("user_settings").upsert(payload)
         return payload
-    }
-
-    suspend fun rotateRiderBeacon(ttlMinutes: Int = 30): BeaconLease {
-        return supabase.postgrest.rpc(
-            "rotate_rider_beacon",
-            buildJsonObject { put("p_ttl_minutes", ttlMinutes) }
-        ).decodeAs<BeaconLease>()
-    }
-
-    suspend fun clearRiderBeacon() {
-        supabase.postgrest.rpc("clear_rider_beacon")
-    }
-
-    suspend fun lookupRiderByBeacon(tokenHex: String): NearbyBeaconRider? {
-        val raw = supabase.postgrest.rpc(
-            "lookup_rider_by_beacon",
-            buildJsonObject { put("p_beacon_token", tokenHex) }
-        )
-        if (raw.data.trim() == "null" || raw.data.isBlank()) return null
-        return raw.decodeAs<NearbyBeaconRider>()
     }
 }

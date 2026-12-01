@@ -53,6 +53,7 @@ import com.batstate.triketrack.data.FareQuote
 import com.batstate.triketrack.data.RideRepo
 import com.batstate.triketrack.ui.components.MapGeo
 import com.batstate.triketrack.ui.components.OsmGchMap
+import com.batstate.triketrack.ui.components.SlideSwitch
 import com.batstate.triketrack.ui.components.OsmPin
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
@@ -691,19 +692,5 @@ private fun Stepper(count: Int, onChange: (Int) -> Unit) {
 
 @Composable
 private fun Toggle(on: Boolean, onChange: (Boolean) -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(width = 48.dp, height = 28.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (on) Teal else Gray300)
-            .clickable { onChange(!on) }
-            .padding(3.dp),
-        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart
-    ) {
-        Box(
-            Modifier
-                .size(22.dp)
-                .background(White, CircleShape)
-        )
-    }
+    SlideSwitch(checked = on, onCheckedChange = onChange)
 }

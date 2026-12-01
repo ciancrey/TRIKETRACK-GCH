@@ -40,6 +40,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -54,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.batstate.triketrack.data.AuthRepo
+import com.batstate.triketrack.data.SessionPrefs
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
@@ -77,8 +79,11 @@ fun SignUpScreen(
     role: String,
     onBack: () -> Unit,
     onCreate: () -> Unit,
-    onLogin: () -> Unit
+    onLogin: () -> Unit,
+    onOpenTerms: () -> Unit = {},
+    onOpenPrivacy: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val isRider = role == "rider"
     val accent = if (isRider) Gold else Teal
     val accentText = if (isRider) GoldDeep else Teal
@@ -92,7 +97,7 @@ fun SignUpScreen(
     var plate by remember { mutableStateOf("") }
     var bodyNo by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var agree by remember { mutableStateOf(true) }
+    var agree by remember { mutableStateOf(isRider) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -304,14 +309,36 @@ fun SignUpScreen(
                     }
                 }
                 Text(
-                    text = if (isRider) buildAnnotatedString { append("Share my location while on duty") }
-                    else buildAnnotatedString {
-                        append("I agree to ")
-                        withStyle(SpanStyle(color = Teal)) { append("the Terms & Privacy") }
-                    },
+                    text = if (isRider) "Share my location while on duty"
+                    else "I agree to the Terms & Conditions and Privacy & Security",
                     color = Gray600,
                     fontFamily = Nunito,
                     fontSize = 13.sp
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Links to the legal pages
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("Read:", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                Text(
+                    text = "Terms & Conditions",
+                    color = accentText,
+                    fontFamily = PaytoneOne,
+                    fontSize = 12.sp,
+                    modifier = Modifier.clickable { onOpenTerms() }
+                )
+                Text("·", color = Gray500, fontFamily = Nunito, fontSize = 12.sp)
+                Text(
+                    text = "Privacy & Security",
+                    color = accentText,
+                    fontFamily = PaytoneOne,
+                    fontSize = 12.sp,
+                    modifier = Modifier.clickable { onOpenPrivacy() }
                 )
             }
 
@@ -334,6 +361,8 @@ fun SignUpScreen(
                                 (if (isRider) mobile.isBlank() || plate.isBlank() else email.isBlank())
                         if (missing) {
                             error = "Punan lahat ng field. Ang password ay at least 6 characters."
+                        } else if (!isRider && !agree) {
+                            error = "Please agree to the Terms & Conditions and Privacy & Security."
                         } else {
                             error = null
                             loading = true
@@ -344,6 +373,7 @@ fun SignUpScreen(
                                         identifier = if (isRider) mobile else email,
                                         mobile = mobile, password = password, plate = plate
                                     )
+                                    SessionPrefs.setKeepSignedIn(context, true)
                                     onCreate()
                                 } catch (e: Exception) {
                                     error = e.message ?: "Sign up failed"

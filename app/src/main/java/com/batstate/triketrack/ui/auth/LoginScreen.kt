@@ -38,6 +38,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.batstate.triketrack.data.AuthRepo
+import com.batstate.triketrack.data.SessionPrefs
 import com.batstate.triketrack.ui.theme.Danger
 import com.batstate.triketrack.ui.theme.Gold
 import com.batstate.triketrack.ui.theme.GoldDeep
@@ -76,8 +78,10 @@ fun LoginScreen(
     role: String,
     onBack: () -> Unit,
     onLogin: () -> Unit,
-    onSignUp: () -> Unit
+    onSignUp: () -> Unit,
+    onForgotPassword: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val isRider = role == "rider"
     val accent = if (isRider) Gold else Teal
     val accentText = if (isRider) GoldDeep else Teal
@@ -241,7 +245,7 @@ fun LoginScreen(
                 color = accentText,
                 fontFamily = PaytoneOne,
                 fontSize = 13.sp,
-                modifier = Modifier.clickable { }
+                modifier = Modifier.clickable { onForgotPassword() }
             )
         }
 
@@ -268,6 +272,7 @@ fun LoginScreen(
                         scope.launch {
                             try {
                                 AuthRepo.signIn(role, identifier, password)
+                                SessionPrefs.setKeepSignedIn(context, rememberMe)
                                 onLogin()
                             } catch (e: Exception) {
                                 error = e.message ?: "Login failed"
